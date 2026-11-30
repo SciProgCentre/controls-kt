@@ -9,7 +9,11 @@ import space.kscience.controls.api.PropertyChangedMessage
 import space.kscience.controls.storage.DeviceMessageStorage.Companion.TYPE
 import space.kscience.controls.time.ValueHistory
 import space.kscience.controls.time.ValueWithTime
+import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaConverter
+import space.kscience.dataforge.meta.MetaRepr
+import space.kscience.dataforge.meta.put
+import space.kscience.dataforge.meta.putIndexed
 import space.kscience.dataforge.misc.DfType
 import space.kscience.dataforge.names.Name
 import kotlin.time.Instant
@@ -18,7 +22,7 @@ import kotlin.time.Instant
  * A storage for Controls-kt [DeviceMessage]
  */
 @DfType(TYPE)
-public interface DeviceMessageStorage : AutoCloseable {
+public interface DeviceMessageStorage : AutoCloseable, MetaRepr {
 
     /**
      * Return all messages in a storage as a flow and optionally filters by [range], [sourceDevice] and [targetDevice].
@@ -63,6 +67,11 @@ public interface DeviceMessageStorage : AutoCloseable {
 }
 
 internal class MergedDeviceMessageStorage(val components: List<DeviceMessageStorage>) : DeviceMessageStorage {
+
+    override fun toMeta(): Meta = Meta {
+        "type" put "merged"
+        "storage" putIndexed components.map { it.toMeta() }
+    }
 
     override fun read(
         range: ClosedRange<Instant>?,

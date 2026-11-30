@@ -1,5 +1,6 @@
 package space.kscience.controls.storage
 
+import kotlinx.serialization.Serializable
 import space.kscience.controls.api.PropertyChangedMessage
 import space.kscience.controls.time.ValueWithTime
 import space.kscience.controls.toMeta
@@ -14,9 +15,10 @@ import kotlin.time.Instant
 /**
  * @param device The name of the device associated with the column.
  * @param property The name of the property associated with the column.
- * @param extractionPath The path to the data inside column meta.
+ * @param extractionPath The path to the exported node inside column value.
  * @param exportColumnName The name of column in export table.
  */
+@Serializable
 public data class ExportColumn(
     val device: Name,
     val property: String,
@@ -29,12 +31,12 @@ public data class ExportColumn(
  * Handles the export of tabular data from multiple sources within a given time range. The exported data is
  * compiled into a table format, combining values from tag tables and device message properties.
  *
- * @constructor Creates a new instance of TableExporter with the given tag table index and message storage.
+ * @param minimalRowInterval - minimal time interval between rows in the exported table.
  * @receiver The storage for device messages, used for retrieving device property changes.
  */
 public suspend fun DeviceMessageStorage.export(
     timeRange: ClosedRange<Instant>,
-    minimalRowDistance: Duration = Duration.ZERO,
+    minimalRowInterval: Duration = Duration.ZERO,
     columns: List<ExportColumn>
 ): Table<Meta> {
 
@@ -63,7 +65,7 @@ public suspend fun DeviceMessageStorage.export(
 
     while (eventIndex < sortedEvents.size) {
         val time = sortedEvents[eventIndex].second.time
-        while (eventIndex < sortedEvents.size && sortedEvents[eventIndex].second.time <= time + minimalRowDistance) {
+        while (eventIndex < sortedEvents.size && sortedEvents[eventIndex].second.time <= time + minimalRowInterval) {
             val (column, event) = sortedEvents[eventIndex]
             currentValues[column] = event.value
             eventIndex++

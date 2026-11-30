@@ -98,7 +98,7 @@ fun DeviceVisualisation(
                                     }
                                     val table = messageStorage.export(
                                         timeRange = exportStartTime..Clock.System.now(),
-                                        minimalRowDistance = 1.seconds,
+                                        minimalRowInterval = 1.seconds,
                                         columns = tagColumns + sourceStateColumns,
                                     )
                                     val csv = table.toCsv()

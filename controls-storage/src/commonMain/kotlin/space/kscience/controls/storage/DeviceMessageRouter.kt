@@ -3,6 +3,7 @@ package space.kscience.controls.storage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.merge
 import space.kscience.controls.api.DeviceMessage
+import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.names.Name
 import kotlin.time.Instant
 
@@ -28,6 +29,10 @@ public class DeviceMessageRouter(
     private val storageWriteSelector: (DeviceMessage) -> String?,
     private val storageReadSelector: (eventType: String?, sourceDevice: Name?) -> Collection<String> = { _, _ -> storageMap.keys }
 ) : WriteableDeviceMessageStorage {
+
+    override val attributes: Meta = Meta {
+
+    }
 
     override fun read(
         range: ClosedRange<Instant>?,
