@@ -10,6 +10,7 @@ description = """
 kscience {
     jvm()
     js()
+    useSerialization()
     dependencies {
         api(projects.controlsCore)
         api(spclibs.kotlinx.serialization.json)

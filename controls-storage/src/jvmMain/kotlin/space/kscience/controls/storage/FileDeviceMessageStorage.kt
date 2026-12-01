@@ -405,6 +405,14 @@ public class FileDeviceMessageStorage(
         }
     }
 
+    override fun toMeta(): Meta = Meta {
+        "type" put "file"
+        "directory" put directory.pathString
+        "maxMessagesPerFile" put maxMessagesPerFile
+        historyDepth?.let { "historyDepth" put it.toString() }
+        "compressHistory" put compressHistory
+    }
+
     override fun close() {
         scope.cancel()
     }

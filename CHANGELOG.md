@@ -4,6 +4,7 @@
 
 ### Added
 
+- Add documentation for `controls-server` HTTP and WebSocket endpoints in `controls-server/docs/endpoints.md`.
 - Add documentation on storage organization and strategies in the data platform demo (`demo/data-platform-demo/docs/storage-organization.md`).
 - Add documentation on `FileDeviceMessageStorage` in `controls-storage/docs/fileDeviceMessageStorage.md`.
 - Add `compressHistory` option to `FileDeviceMessageStorage` to convert rotated JSONL files to ZIP-compressed envelope (`.df`) files in the background.
@@ -33,6 +34,8 @@
 
 ### Changed
 
+- Refactor `deviceTreeModule` to use plain endpoint structure mirroring device API (`readProperty`, `writeProperty`, `subscribeToProperty`).
+- Update controls server routes and tests to include capabilities for devices and message storages.
 - `parameters` and `meta` are replaced with `attributes` for all property and device configurations for better consistency 
 - Separate property value flow for properties in devices
 - Simplified caching logic in caching device. No longer uses internal API.

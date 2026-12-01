@@ -13,6 +13,7 @@ description = """
 
 kscience {
     jvm()
+    useSerialization()
     dependencies {
         implementation(projects.controlsCore)
 //        implementation(projects.controlsPortsKtor)

@@ -18,6 +18,7 @@ import space.kscience.dataforge.context.request
 import space.kscience.dataforge.io.IOPlugin
 import space.kscience.dataforge.io.workDirectory
 import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.put
 import space.kscience.dataforge.meta.string
 import space.kscience.dataforge.misc.DFExperimental
 import space.kscience.dataforge.names.Name
@@ -108,6 +109,11 @@ public class XodusDeviceMessageStorage(
             )
         }
     }.asFlow()
+
+    override fun toMeta(): Meta = Meta {
+        "type" put "xodus"
+        "location" put entityStore.location
+    }
 
     override fun close() {
         entityStore.close()

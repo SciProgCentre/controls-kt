@@ -11,7 +11,6 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.openapi.describe
 import io.ktor.server.routing.post
-import io.ktor.server.routing.route
 import io.ktor.server.util.getValue
 import io.ktor.server.websocket.webSocket
 import io.ktor.utils.io.ExperimentalKtorApi
@@ -19,11 +18,11 @@ import io.ktor.websocket.Frame
 import kotlinx.html.*
 import kotlinx.serialization.json.*
 import space.kscience.controls.api.*
-import space.kscience.controls.manager.DeviceManager
 import space.kscience.controls.manager.respondMessage
 import space.kscience.dataforge.meta.toJson
 import space.kscience.dataforge.meta.toMeta
 import space.kscience.dataforge.names.Name
+import space.kscience.dataforge.names.parseAsName
 import space.kscience.dataforge.names.plus
 import space.kscience.magix.api.MagixEndpoint
 import kotlin.time.Clock
@@ -66,7 +65,7 @@ public val WEB_SERVER_TARGET: Name = Name.of("@webServer")
  *
  * @param deviceTree the device tree to expose through the server routes.
  * @param deviceNames the device names to include in the generated dashboard.
-  */
+ */
 @OptIn(ExperimentalKtorApi::class)
 public fun Route.deviceTreeModule(
     deviceTree: DeviceTree,
@@ -91,7 +90,7 @@ public fun Route.deviceTreeModule(
                         ul {
                             device.propertyDescriptors.forEach { property ->
                                 li {
-                                    a(href = "../$deviceName/get/${property.name}") { +"${property.name}: " }
+                                    a(href = "../readProperty?deviceName=$deviceName&property=${property.name}") { +"${property.name}: " }
                                     code {
                                         +Json.encodeToString(property)
                                     }
@@ -137,7 +136,7 @@ public fun Route.deviceTreeModule(
     }
 
     /**
-     * Send a single message [DeviceMessage] to the [DeviceManager]
+     * Send a single message [DeviceMessage] to the [DeviceTree]
      *
      * The response contains zero, one or many [DeviceMessage] objects in a form of array.
      */
@@ -149,111 +148,110 @@ public fun Route.deviceTreeModule(
         description = "Send a single message to the DeviceManager"
     }
 
-    route("devices/{deviceName}") {
-        //global route for the device
+    //global route for the device
 
-        /**
-         * Get description for device with given name.
-         *
-         * Should return an array of single [DescriptionMessage]. If device not found, returns an empty array.
-         * Could return [DeviceErrorMessage] in some cases
-         */
-        get("description") {
-            val deviceName: String by call.parameters
-            val name = Name.parse(deviceName)
-            val request = GetDescriptionMessage(
-                time = Clock.System.now(),
-                sourceDevice = WEB_SERVER_TARGET,
-                targetDevice = name
-            )
-            val response = deviceTree.respondMessage(request)
-            call.respond(response)
-        }.describe {
-            description = "Get description for device with given name"
-        }
+    /**
+     * Get description for device with given name. If deviceName is not provided, get description for all devices in a tree.
+     *
+     * Should return an array of single [DescriptionMessage]. If device not found, returns an empty array.
+     * Could return [DeviceErrorMessage] in some cases
+     */
+    get("description") {
+        val deviceName: Name? = call.queryParameters["deviceName"]?.parseAsName()
 
-        /**
-         * Get a property value for given device. Returns an array of singe [PropertyChangedMessage].
-         * If device not found, returns code 404.
-         *
-         * Could return one or several [DeviceErrorMessage] in case of errors
-         */
-        get("get/{property}") {
-            val deviceName: String by call.parameters
-            val property: String by call.parameters
-            val request = PropertyGetMessage(
-                time = Clock.System.now(),
-                sourceDevice = WEB_SERVER_TARGET,
-                targetDevice = Name.parse(deviceName),
-                property = property,
-            )
-
-            val responses = deviceTree.respondMessage(request)
-            if (responses.isNotEmpty()) {
-                call.respond(responses)
-            } else {
-                call.respond(HttpStatusCode.NotFound)
-            }
-        }.describe {
-            description = "Get a property value for given device"
-        }
-
-        /**
-         * Tries to set value of the property.
-         *
-         * Should return a single [PropertyChangedMessage] in an array.
-         * Returns code 404 if device is not found.
-         *
-         * Could return one or several [DeviceErrorMessage] in case of errors
-         */
-        post("set/{property}") {
-            val deviceName: String by call.parameters
-            val property: String by call.parameters
-            val body = call.receiveText()
-            val json = Json.parseToJsonElement(body)
-
-            val request = PropertySetMessage(
-                time = Clock.System.now(),
-                sourceDevice = WEB_SERVER_TARGET,
-                targetDevice = Name.parse(deviceName),
-                property = property,
-                value = json.toMeta()
-            )
-
-            val responses = deviceTree.respondMessage(request)
-            if (responses.isNotEmpty()) {
-                call.respond(responses)
-            } else {
-                call.respond(HttpStatusCode.NotFound)
-            }
-        }.describe {
-            description = "Tries to set value of the property"
-        }
-
-        /**
-         * Subscribes on changes of given property. The current value is always send first
-         */
-        webSocket("subscribe/{property}") {
-            val deviceName: String by call.parameters
-            val property: String by call.parameters
-            val device = deviceTree.resolveDevice(deviceName)
-
-            device.subscribeToProperty(property).collect { (value, time) ->
-                val message = PropertyChangedMessage(
-                    time = time,
-                    property = property,
-                    value = value,
-                    sourceDevice = Name.parse(deviceName)
-                )
-
-                outgoing.send(
-                    Frame.Text(
-                        MagixEndpoint.magixJson.encodeToString(DeviceMessage.serializer(), message)
-                    )
-                )
-            }
-        }
-
+        val request = GetDescriptionMessage(
+            time = Clock.System.now(),
+            sourceDevice = WEB_SERVER_TARGET,
+            targetDevice = deviceName
+        )
+        val response = deviceTree.respondMessage(request)
+        call.respond(response)
+    }.describe {
+        description = "Get description for device with given name"
     }
+
+    /**
+     * Get a property value for given device. Returns an array of singe [PropertyChangedMessage].
+     * If device not found, returns code 404.
+     *
+     * Could return one or several [DeviceErrorMessage] in case of errors
+     */
+    get("readProperty") {
+        val deviceName: String by call.queryParameters
+        val property: String by call.queryParameters
+        val request = PropertyGetMessage(
+            time = Clock.System.now(),
+            sourceDevice = WEB_SERVER_TARGET,
+            targetDevice = Name.parse(deviceName),
+            property = property,
+        )
+
+        val responses = deviceTree.respondMessage(request)
+
+        if (responses.isNotEmpty()) {
+            call.respond(responses)
+        } else {
+            call.respond(HttpStatusCode.NotFound)
+        }
+    }.describe {
+        description = "Get a property value for given device"
+    }
+
+    /**
+     * Tries to set value of the property.
+     *
+     * Should return a single [PropertyChangedMessage] in an array.
+     * Returns code 404 if device is not found.
+     *
+     * Could return one or several [DeviceErrorMessage] in case of errors
+     */
+    post("writeProperty") {
+        val deviceName: String by call.queryParameters
+        val property: String by call.queryParameters
+        val body = call.receiveText()
+        val json = Json.parseToJsonElement(body)
+
+        val request = PropertySetMessage(
+            time = Clock.System.now(),
+            sourceDevice = WEB_SERVER_TARGET,
+            targetDevice = Name.parse(deviceName),
+            property = property,
+            value = json.toMeta()
+        )
+
+        val responses = deviceTree.respondMessage(request)
+        if (responses.isNotEmpty()) {
+            call.respond(responses)
+        } else {
+            call.respond(HttpStatusCode.NotFound)
+        }
+    }.describe {
+        description = "Tries to set value of the property"
+    }
+
+    /**
+     * Subscribes on changes of given property. The current value is always send first
+     */
+    webSocket("subscribeToProperty") {
+        val deviceName: String by call.request.queryParameters
+        val property: String by call.request.queryParameters
+        val device = deviceTree.resolveDevice(deviceName)
+
+        device.subscribeToProperty(property).collect { (value, time) ->
+            val message = PropertyChangedMessage(
+                time = time,
+                property = property,
+                value = value,
+                sourceDevice = Name.parse(deviceName)
+            )
+
+            outgoing.send(
+                Frame.Text(
+                    MagixEndpoint.magixJson.encodeToString(DeviceMessage.serializer(), message)
+                )
+            )
+        }
+    }
+
 
 }

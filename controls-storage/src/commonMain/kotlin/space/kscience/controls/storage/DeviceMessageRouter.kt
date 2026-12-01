@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.merge
 import space.kscience.controls.api.DeviceMessage
 import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.put
+import space.kscience.dataforge.meta.putIndexed
 import space.kscience.dataforge.names.Name
 import kotlin.time.Instant
 
@@ -30,8 +32,13 @@ public class DeviceMessageRouter(
     private val storageReadSelector: (eventType: String?, sourceDevice: Name?) -> Collection<String> = { _, _ -> storageMap.keys }
 ) : WriteableDeviceMessageStorage {
 
-    override val attributes: Meta = Meta {
-
+    override fun toMeta(): Meta = Meta {
+        "type" put "router"
+        "storage" put Meta {
+            storageMap.forEach { (key, storage) ->
+                key put storage.toMeta()
+            }
+        }
     }
 
     override fun read(

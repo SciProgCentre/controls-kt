@@ -22,7 +22,7 @@ private class LogicalPropertyAccessor<T>(
 ) : PropertyReader<T>, PropertyWriter<T> {
     context(device: DeviceBase)
     override suspend fun read(): T = device.getCachedProperty(spec.name)
-        ?.let { return spec.converter.read(it) }
+        ?.let { spec.converter.read(it) }
         ?: spec.defaultValue
 
     context(device: DeviceBase)
@@ -78,6 +78,7 @@ public class DeviceBuilder : DeviceFactory {
      */
     public fun onStart(block: suspend DeviceBase.() -> Unit) {
         //TODO consider multiple onStart functions
+        if(onStartFunction != null) error("Only one onStart function can be set")
         onStartFunction = block
     }
 
@@ -87,6 +88,7 @@ public class DeviceBuilder : DeviceFactory {
      * Set on stop function for the device. Only one function can be set.
      */
     public fun onStop(block: suspend DeviceBase.() -> Unit) {
+        if(onStopFunction != null) error("Only one onStop function can be set")
         onStopFunction = block
     }
 
@@ -107,32 +109,33 @@ public class DeviceBuilder : DeviceFactory {
     /**
      * Build a fully configured [DeviceBase] instance from the registered readers, writers, and actions.
      */
-    override fun buildDevice(context: Context, attributes: Meta): DeviceBase = object : DeviceBase(context, attributes) {
+    override fun buildDevice(context: Context, attributes: Meta): DeviceBase =
+        object : DeviceBase(context, attributes) {
 
-        //protective copy for all properties
+            //protective copy for all properties
 
-        override val readers: Map<String, PropertyReader<*>> = logicalProperties.associate { spec ->
-            spec.name to LogicalPropertyAccessor(spec = spec)
-        } + buildReaders.associateBy { it.spec.name }
+            override val readers: Map<String, PropertyReader<*>> = logicalProperties.associate { spec ->
+                spec.name to LogicalPropertyAccessor(spec = spec)
+            } + buildReaders.associateBy { it.spec.name }
 
-        override val writers: Map<String, PropertyWriter<*>> = logicalProperties.associate { spec ->
-            spec.name to LogicalPropertyAccessor(spec = spec)
-        } + buildWriters.associateBy { it.spec.name }
+            override val writers: Map<String, PropertyWriter<*>> = logicalProperties.associate { spec ->
+                spec.name to LogicalPropertyAccessor(spec = spec)
+            } + buildWriters.associateBy { it.spec.name }
 
-        override val actions: Map<String, ActionExecutor<*, *>> = buildActions.associateBy { it.spec.name }
+            override val actions: Map<String, ActionExecutor<*, *>> = buildActions.associateBy { it.spec.name }
 
-        override suspend fun onStart() {
-            super.onStart()
-            onStartFunction()
+            override suspend fun onStart() {
+                super.onStart()
+                onStartFunction()
+            }
+
+            override suspend fun onStop() {
+                onStopFunction()
+                super.onStop()
+            }
+
+            override fun toString(): String = "DeviceBuilder.DeviceBase(context=$context, meta=$attributes)"
         }
-
-        override suspend fun onStop() {
-            onStopFunction()
-            super.onStop()
-        }
-
-        override fun toString(): String = "DeviceBuilder.DeviceBase(context=$context, meta=$attributes)"
-    }
 
 
     /**

@@ -22,6 +22,7 @@ import space.kscience.dataforge.io.Envelope
 import space.kscience.dataforge.io.dataType
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.get
+import space.kscience.dataforge.meta.put
 import space.kscience.dataforge.names.Name
 import space.kscience.tables.Row
 import space.kscience.tables.Rows
@@ -168,7 +169,7 @@ internal fun CoroutineScope.launchDirectoryMonitor(
  */
 public class TableStorageIndex(
     public val storage: ControlsStoragePlugin,
-    private val dataDirectory: Path,
+    public val dataDirectory: Path,
     private val operations: FileEnvelopeOperations = NativeFileEnvelopeOperations(storage.io),
     private val scope: CoroutineScope = storage.context,
     private val removeFilesCycleDuration: Duration = 10.minutes
@@ -613,6 +614,12 @@ public fun TableStorageIndex.asDeviceMessageStorage(
         }
     } else {
         emptyFlow<PropertyChangedMessage>()
+    }
+
+    override fun toMeta(): Meta = Meta {
+        "type" put "table"
+        "device" put tableDevice.toString()
+        "directory" put dataDirectory.toString()
     }
 
     override fun close() {
