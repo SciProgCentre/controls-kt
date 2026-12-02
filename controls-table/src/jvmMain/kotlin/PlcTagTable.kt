@@ -1,29 +1,16 @@
 package space.kscience.controls.tagtable
 
-import com.ghgande.j2mod.modbus.facade.AbstractModbusMaster
-import com.ghgande.j2mod.modbus.facade.ModbusSerialMaster
-import com.ghgande.j2mod.modbus.facade.ModbusTCPMaster
-import com.ghgande.j2mod.modbus.util.SerialParameters
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.future.await
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toInstant
-import kotlinx.datetime.toKotlinLocalDateTime
-import org.apache.plc4x.java.DefaultPlcDriverManager
-import org.apache.plc4x.java.api.PlcConnection
-import org.eclipse.milo.opcua.sdk.client.OpcUaClient
-import org.eclipse.milo.opcua.stack.core.types.builtin.NodeId
-import org.eclipse.milo.opcua.stack.core.types.enumerated.TimestampsToReturn
 import space.kscience.controls.api.*
 import space.kscience.controls.constructor.ValueState
+import space.kscience.controls.constructor.VirtualValueState
 import space.kscience.controls.manager.DeviceManager
-import space.kscience.controls.opcua.client.readMetaWithTime
-import space.kscience.controls.opcua.server.fromOpc
-import space.kscience.controls.plc4x.Plc4xProperty
-import space.kscience.controls.plc4x.throwOnFail
+import space.kscience.controls.opcua.server.Opc
 import space.kscience.controls.storage.ControlsStoragePlugin
+import space.kscience.controls.storage.FileDeviceMessageStorage
 import space.kscience.controls.storage.NativeFileEnvelopeOperations
 import space.kscience.controls.storage.SingleFileEnvelopeOperations
 import space.kscience.controls.tagtable.storage.storeData
@@ -33,24 +20,25 @@ import space.kscience.controls.tagtable.timeseries.TimeSeriesValues
 import space.kscience.controls.time.ClockManager
 import space.kscience.controls.time.ValueWithTime
 import space.kscience.controls.time.clock
-import space.kscience.dataforge.context.Context
-import space.kscience.dataforge.context.error
-import space.kscience.dataforge.context.logger
-import space.kscience.dataforge.context.request
+import space.kscience.controls.time.timeZone
+import space.kscience.dataforge.context.*
 import space.kscience.dataforge.io.io
-import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.*
 import space.kscience.dataforge.meta.descriptors.MetaDescriptor
-import space.kscience.dataforge.meta.set
+import space.kscience.dataforge.names.Name
+import space.kscience.dataforge.names.firstOrNull
+import space.kscience.dataforge.names.startsWith
 import space.kscience.tables.ColumnHeader
 import space.kscience.tables.SimpleColumnHeader
 import space.kscience.tables.TableHeader
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.Path
+import kotlin.math.abs
 import kotlin.reflect.typeOf
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
-import kotlin.time.toKotlinInstant
+import kotlin.time.measureTime
 
 /**
  * The [PlcTagTable] is responsible for managing connections to various data source clients including OPC UA, PLC, and Modbus.
@@ -64,138 +52,179 @@ import kotlin.time.toKotlinInstant
 public class PlcTagTable(
     override val context: Context,
     public val configuration: TagTableConfiguration,
-    public val timeZone: TimeZone = TimeZone.currentSystemDefault(),
+    public val timeZone: TimeZone = context.timeZone,
     override val clock: Clock = context.clock,
 ) : TagTable, CoroutineScope {
 
-
     override val coroutineContext: CoroutineContext =
-        context.coroutineContext + SupervisorJob(context.coroutineContext[Job.Key])
+        context.coroutineContext + Dispatchers.Default + SupervisorJob(context.coroutineContext[Job.Key])
 
-    private val opcClients = mutableMapOf<String, OpcUaClient>()
+    override val tags: Map<String, MetaDescriptor> = configuration.tags.mapValues { MetaDescriptor() }
 
-    //FIXME process connection errors
-
-    private fun resolveOpcClient(source: String): OpcUaClient = opcClients.getOrPut(source) {
-        val config = configuration.sources[source] as? OpcUaConfig ?: error("No OPC source found for $source")
-        OpcUaClient.create(config.host).apply {
-            connect()
+    override val propertyDescriptors: Collection<PropertyDescriptor> = buildList {
+        tags.forEach { (name, descriptor) ->
+            add(PropertyDescriptor(name, metaDescriptor = descriptor))
+            add(PropertyDescriptor(name + TagState.TAG_QUALITY_SUFFIX, metaDescriptor = TagState.descriptor))
         }
     }
 
-    private val plcClients = mutableMapOf<String, PlcConnection>()
+    override val actionDescriptors: Collection<ActionDescriptor> = emptyList()
 
-    private fun resolvePlcClient(source: String): PlcConnection = plcClients.getOrPut(source) {
-        val config = configuration.sources[source] as? Plc4xConfig ?: error("No PLC source found for $source")
-        DefaultPlcDriverManager().getConnection(config.address).apply {
-            connect()
+    /**
+     * Contains both tag values and tag states
+     */
+    private val values: Map<String, VirtualValueState<Meta>> = buildMap {
+        tags.forEach { (tag, descriptor) ->
+            put(tag, VirtualValueState(Meta.EMPTY, clock))
+            put(tag + TagState.TAG_QUALITY_SUFFIX, VirtualValueState(Meta.EMPTY, clock))
         }
     }
 
+    override val messageFlow: SharedFlow<DeviceMessage>
+        field = MutableSharedFlow<DeviceMessage>(
+            extraBufferCapacity = configuration.tags.size,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST
+        )
 
-    private val modbusClients = mutableMapOf<String, AbstractModbusMaster>()
+    private suspend fun updateTagState(tag: String, tagState: TagState) {
+        val valueState = values[tag + TagState.TAG_QUALITY_SUFFIX] ?: error("Tag $tag not found")
+        valueState.value = tagState.value
+    }
 
-    private fun resolveModbusClient(source: String): AbstractModbusMaster = modbusClients.getOrPut(source) {
-        val config = configuration.sources[source] as? ModbusConfig ?: error("No Modbus source found for $source")
-        when (config) {
-            is ModbusRtuConfig -> {
-                val serialParameters = SerialParameters().apply {
-                    this.portName = config.portName
-                    this.baudRate = config.baudRate
-                    this.databits = config.databits
-                    this.stopbits = config.stopbits
-                    this.parity = config.parity
-                    this.flowControlIn = config.flowControlIn
-                    this.flowControlOut = config.flowControlOut
+    private suspend fun updateTagState(
+        tag: String,
+        tagQuality: String,
+        metaBuilder: MutableMeta.() -> Unit = {}
+    ) = updateTagState(
+        tag = tag,
+        tagState = TagState(
+            Meta {
+                set(TagState.quality, tagQuality)
+                metaBuilder()
+            }
+        )
+    )
+
+    /**
+     * Compute tag state and tag new value based on previous value and current raw value.
+     * Filter value if necessary
+     */
+    private suspend fun processTag(
+        tag: String,
+        column: TagTableColumn,
+        previousValue: ValueWithTime<Meta>?,
+        rawValue: ValueWithTime<Meta>
+    ): ValueWithTime<Meta> {
+        val tagQualityValue = MutableMeta()
+
+        tagQualityValue[TagState.quality] = TagState.GOOD_QUALITY
+
+        // process opc status
+        val opcStatus = Opc.getOpcStatus(rawValue.value)
+
+        if (opcStatus?.isGood == false) {
+            tagQualityValue[TagState.quality] = TagState.BAD_QUALITY
+            tagQualityValue["opcStatus"] = opcStatus.value
+        }
+
+        // process maximal age
+        column.maxAge?.let { maxAge ->
+            val age = clock.now() - rawValue.time
+            if (age > maxAge) {
+                tagQualityValue[TagState.quality] = TagState.BAD_QUALITY
+                tagQualityValue["age"] = age.toString()
+            }
+        }
+
+        // process max delta
+        column.maxDelta?.let {
+            val oldValue = previousValue?.value?.double
+            val newValue = rawValue.value.double
+            if (oldValue != null && newValue != null && abs(newValue - oldValue) > column.maxDelta) {
+                tagQualityValue[TagState.quality] = TagState.BAD_QUALITY
+                tagQualityValue["delta"] = newValue - oldValue
+            }
+        }
+
+        // commit tag state
+        updateTagState(tag, TagState(tagQualityValue.seal()))
+
+
+        val value = if (column.removeAuxiliaryValues) {
+            Meta {
+                rawValue.value.valueSequence().forEach { (name, value) ->
+                    //filter names starting with '@'
+                    if (name.firstOrNull()?.body?.first() != '@') {
+                        set(name, value)
+                    }
                 }
-                ModbusSerialMaster(serialParameters, config.timeout, config.transmitDelay)
             }
-
-            is ModbusTcpConfig -> ModbusTCPMaster(config.addr, config.port, config.timeout, true)
-        }.apply {
-            connect()
+        } else {
+            rawValue.value
         }
+
+        return ValueWithTime(value, rawValue.time)
     }
 
+    private val sources = mutableMapOf<String, TagSource>()
 
-    internal suspend fun read(propertyConfig: TagTableColumn): ValueWithTime<Meta> = when (propertyConfig) {
-        is ModbusTagTableColumn -> with(propertyConfig) {
-            val client = resolveModbusClient(source)
+    private suspend fun getSource(sourceName: String): TagSource = sources.getOrPut(sourceName) {
+        if (sourceName == "@controls") return@getOrPut ControlsTagSource(context.request(DeviceManager))
+        val sourceConfig = configuration.sources[sourceName] ?: error("No source found for $sourceName")
 
-            val meta = reader.read(client, unitId, address)
+        logger.debug { "PlcTagTable is creating source $sourceName" }
 
-            ValueWithTime(meta, clock.now())
-        }
+        when (sourceConfig) {
+            is OpcTagSourceConfig -> OpcTagSource(sourceConfig, this, clock)
+            is ModbusTagSourceConfig -> ModbusTagSource(sourceConfig, this, clock)
+            is Plc4xTagSourceConfig -> Plc4xTagSource(sourceConfig, this, timeZone)
+        }.also { tagSource ->
+            tagSource.state.onEach {
+                messageFlow.emit(
+                    PropertyChangedMessage(
+                        time = clock.now(),
+                        sourceDevice = Name.of(SOURCE_DEVICE_KEY, sourceName),
+                        property = "state",
+                        value = it.value
+                    )
+                )
+            }.launchIn(this)
 
-        is OpcTagTableColumn -> with(propertyConfig) {
-            val client = resolveOpcClient(source)
-            client.readMetaWithTime(NodeId.parse(nodeId))
-        }
+            logger.info { "PlcTagTable is connecting to the source $sourceName" }
 
-        is PlcTagTableColumn -> with(propertyConfig) {
-            val connection = resolvePlcClient(source)
-
-            require(connection.metadata.isReadSupported) { "Read actions are not supported on connections" }
-
-            with(Plc4xProperty(address, plcValueType, name)) {
-                val request = connection.readRequestBuilder().request().build()
-                val response = request.execute().await()
-                response.throwOnFail()
-
-                val time = response.getDateTime(name).toKotlinLocalDateTime().toInstant(timeZone)
-                val value = response.readProperty()
-                ValueWithTime(value, time)
-            }
-        }
-
-        is InternalTagTableColumn -> {
-            val deviceManager = context.plugins[DeviceManager] ?: error("Device manager is not found in the context")
-            val value = deviceManager.readProperty(propertyConfig.deviceName, propertyConfig.propertyName)
-            ValueWithTime(value, clock.now())
+            // launches connection procedure. Does not wait for it to complete
+            tagSource.start()
         }
     }
 
     /**
      * Read multiple opc properties from the same source
+     *
+     * Returns null if the source is not connected
      */
-    private suspend fun readMultipleOpc(
-        source: String,
-        properties: List<Map.Entry<String, OpcTagTableColumn>>,
-        maxAge: Double = 500.0,
-    ): List<Pair<String, ValueWithTime<Meta>>> {
-        check(properties.all { it.value.source == source }) { "All properties must have the same source" }
-        val client = resolveOpcClient(source)
-
-        val dataValues = client.readValuesAsync(
-            maxAge,
-            TimestampsToReturn.Server,
-            properties.map { NodeId.parse(it.value.nodeId) }
-        ).await()
-
-        return properties.zip(dataValues).map { (entry, response) ->
-            val time = response.serverTime ?: error("No server time provided")
-            val meta: Meta = Meta.fromOpc(response.value.value)
-            entry.key to ValueWithTime(meta, time.javaInstant.toKotlinInstant())
-        }
+    internal suspend fun read(tagConfig: TagTableColumn): ValueWithTime<Meta>? {
+        return getSource(tagConfig.source).readTag(tagConfig.config)
     }
 
-    //TODO provide a way to read multiple properties at once.
+    override suspend fun readTag(tag: String): Meta = readTagWithTime(tag).value
 
-    private val values = mutableMapOf<String, Meta>()
+    override fun readTagWithTime(tag: String): ValueWithTime<Meta> {
+        val state = values[tag] ?: error("Tag $tag not found")
+        return state.valueWithTime
+    }
 
-    private val _messageFlow = MutableSharedFlow<DeviceMessage>(
-        extraBufferCapacity = configuration.properties.size * 4,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
-    )
+    override fun getCachedProperty(propertyName: String): Meta? = values[propertyName]?.value
 
-    override val messageFlow: SharedFlow<DeviceMessage> get() = _messageFlow
+    override suspend fun invalidate(propertyName: String) {
+        // does nothing
+    }
 
+    override fun subscribeToProperty(propertyName: String): Flow<ValueWithTime<Meta>> =
+        values[propertyName]?.subscribeWithTime() ?: error("Property $propertyName not found")
 
-    private val propertyNames = configuration.properties.keys
-
-    override suspend fun read(tag: String): Meta {
-        if (tag !in propertyNames) error("Property $tag not found")
-        return values[tag] ?: Meta.EMPTY
+    override suspend fun readTagQuality(tag: String): TagState {
+        val valueState = values[tag + TagState.TAG_QUALITY_SUFFIX] ?: error("Tag $tag not found")
+        return TagState(valueState.value)
     }
 
     override var lifecycleState: LifecycleState = LifecycleState.STOPPED
@@ -204,7 +233,7 @@ public class PlcTagTable(
 
     private suspend fun setLifecycleState(lifecycleState: LifecycleState) {
         this.lifecycleState = lifecycleState
-        _messageFlow.emit(
+        messageFlow.emit(
             DeviceLifeCycleMessage(clock.now(), lifecycleState)
         )
     }
@@ -213,70 +242,72 @@ public class PlcTagTable(
 
     private var storageJob: Job? = null
 
+    private var messageStorageJob: Job? = null
+
     /**
      * Read all properties on trigger
      */
-    private suspend fun readAllProperties(properties: List<Map.Entry<String, TagTableColumn>>): Unit = coroutineScope {
+    private suspend fun readAllProperties(
+        properties: List<Map.Entry<String, TagTableColumn>>
+    ): Unit = supervisorScope {
         properties.groupBy { it.value.source }.forEach { (source, entries) ->
             //launch reading process for each separate source
             launch {
-                //TODO maybe partition properties beforehand to avoid unnecessary computations
                 val timeout = entries.maxOf { it.value.timeout }
 
                 var lastTime = Instant.DISTANT_PAST
 
-                if (entries.all { it.value is OpcTagTableColumn }) {
-                    //optimization to read multiple OPC properties at once
+                try {
                     withTimeout(timeout) {
-                        @Suppress("UNCHECKED_CAST")
-                        readMultipleOpc(
-                            source,
-                            entries as List<Map.Entry<String, OpcTagTableColumn>>
-                        ).forEach { (propertyName, value) ->
-                            values[propertyName] = value.value
-                            lastTime = if (value.time > lastTime) value.time else lastTime
-                            _messageFlow.emit(
-                                PropertyChangedMessage(
-                                    time = value.time,
-                                    property = propertyName,
-                                    value = value.value,
-                                )
-                            )
-                        }
-                    }
-                } else {
-                    entries.forEach { (propertyName, property) ->
-                        try {
-                            withTimeout(property.timeout) {
-                                val value = read(property)
-                                values[propertyName] = value.value
-                                lastTime = if (value.time > lastTime) value.time else lastTime
-                                _messageFlow.emit(
-                                    PropertyChangedMessage(
-                                        time = value.time,
-                                        property = propertyName,
-                                        value = value.value,
+                        val source = getSource(source)
+
+                        val result = source.readMultipleTags(entries.map { it.key to it.value.config })
+                        if (result != null) {
+                            result.forEach { (tag, value) ->
+                                value.getOrNull()?.let { rawValue ->
+                                    val column = configuration.tags[tag]
+                                        ?: error("Configuration for tag $tag not found")
+                                    val valueState = values[tag] ?: error("Tag $tag not found")
+
+                                    val newValue = processTag(tag, column, valueState.valueWithTime, rawValue)
+                                    valueState.valueWithTime = newValue
+
+                                    lastTime = if (newValue.time > lastTime) newValue.time else lastTime
+                                    messageFlow.emit(
+                                        PropertyChangedMessage(
+                                            time = newValue.time,
+                                            property = tag,
+                                            value = newValue.value,
+                                        )
                                     )
-                                )
+                                } ?: run {
+                                    updateTagState(tag, TagState.READ_FAILED_QUALITY)
+                                }
                             }
-                        } catch (ex: Exception) {
-                            logger.error(ex) { "Failed to read property $propertyName" }
+                        } else {
+                            entries.forEach { (propertyName, _) ->
+                                updateTagState(propertyName, TagState.NOT_CONNECTED_QUALITY)
+                            }
                         }
                     }
-                }
-                //emit row change
-                if (lastTime > Instant.DISTANT_PAST) {
-                    _messageFlow.emit(
-                        PropertyChangedMessage(
-                            time = lastTime,
-                            property = TagTable.ROW_PROPERTY_NAME,
-                            value = Meta {
-                                values.forEach { (key, value) ->
-                                    set(key, value)
-                                }
-                            },
+                } catch (ex: Exception) {
+                    if (ex is CancellationException) {
+                        ensureActive()
+                    }
+                    entries.forEach { (propertyName, _) ->
+                        updateTagState(propertyName, TagState.READ_FAILED_QUALITY) {
+                            ex.message?.let { set("error", it) }
+                        }
+                    }
+                    messageFlow.emit(
+                        DeviceErrorMessage(
+                            time = clock.now(),
+                            errorMessage = "Failed to read multiple OPC properties: ${entries.map { it.key }}",
+                            errorType = ex::class.simpleName,
+                            errorStackTrace = ex.stackTraceToString()
                         )
                     )
+                    logger.error(ex) { "Failed to read multiple properties from source $source: ${entries.map { it.key }}" }
                 }
             }
         }
@@ -291,14 +322,20 @@ public class PlcTagTable(
 
         //start read job
         readJob = launch {
-            configuration.properties.entries.groupBy { it.value.timer }
-                .forEach { (timerName, properties: List<Map.Entry<String, TagTableColumn>>) ->
-                    val timer = configuration.timers[timerName]?.createTimerState(clockManager)
-                        ?: error("Timer $timerName not found")
-                    timer.subscribe().onEach {
+            configuration.tags.entries.groupBy {
+                it.value.timer
+            }.forEach { (timerName, properties: List<Map.Entry<String, TagTableColumn>>) ->
+                val timer = configuration.timers[timerName]?.createTimerState(clockManager)
+                    ?: error("Timer $timerName not found")
+
+                timer.subscribe().buffer(0).onEach { time ->
+                    measureTime {
                         readAllProperties(properties)
-                    }.launchIn(this)
-                }
+                    }.let {
+                        logger.info { "Reading properties for timer $timerName at $time took $it" }
+                    }
+                }.launchIn(this)
+            }
         }
 
         //start storage job
@@ -307,7 +344,7 @@ public class PlcTagTable(
             val storagePlugin = context.request(ControlsStoragePlugin)
 
             //merge global parameters and per-column configuration
-            val columnCompression = configuration.properties.entries.mapNotNull { (key, value) ->
+            val columnCompression = configuration.tags.entries.mapNotNull { (key, value) ->
                 value.compression?.let { compression -> key to compression }
             }.toMap()
 
@@ -327,6 +364,8 @@ public class PlcTagTable(
             storageJob = storeData(
                 directory = Path(storageConfig.path),
                 readInterval = storageConfig.readInterval,
+                withTagState = storageConfig.withTagState,
+                includeOldValues = storageConfig.writeOldValues,
                 maxRowsPerEnvelope = storageConfig.maxRowsPerEnvelope,
                 maxDuration = storageConfig.maxDuration,
                 maxPause = storageConfig.maxPause,
@@ -334,12 +373,26 @@ public class PlcTagTable(
                 strategy = storageConfig.splitStrategy,
                 rowsConverter = storagePlugin.rowEnvelopeConverters[storageConfig.rowsConverterType]
                     ?: error("No row envelope converter found for type ${storageConfig.rowsConverterType}"),
-                operations = if(storageConfig.separateMeta){
+                operations = if (storageConfig.separateMeta) {
                     NativeFileEnvelopeOperations(context.io)
                 } else {
                     SingleFileEnvelopeOperations(context.io)
                 }
             )
+        }
+
+        //start message recording job
+        configuration.messageStorage?.let { messageStorageConfiguration ->
+            val storage = FileDeviceMessageStorage(
+                directory = Path(messageStorageConfiguration.path),
+                maxMessagesPerFile = messageStorageConfiguration.maxMessagesPerFile,
+                clock = clock
+            )
+            messageStorageJob = messageFlow.onEach {
+                if (it.sourceDevice?.startsWith(SOURCE_DEVICE_KEY) == true) {
+                    storage.write(it)
+                }
+            }.launchIn(this)
         }
     }
 
@@ -349,17 +402,11 @@ public class PlcTagTable(
         readJob = null
         storageJob?.cancel()
         storageJob = null
-        opcClients.values.forEach { it.disconnect() }
-        plcClients.values.forEach { it.close() }
-        modbusClients.values.forEach { it.disconnect() }
+        sources.values.forEach { it.stop() }
     }
 
-    override val tags: Map<String, MetaDescriptor> by lazy {
-        configuration.properties.mapValues { MetaDescriptor() }
-    }
-
-    private val propertyColumnHeaders: List<ColumnHeader<Meta>> = configuration.properties.map { (name, property) ->
-        SimpleColumnHeader(name, typeOf<Meta>(), property.meta)
+    private val propertyColumnHeaders: List<ColumnHeader<Meta>> = configuration.tags.map { (name, property) ->
+        SimpleColumnHeader(name, typeOf<Meta>(), property.attributes)
     }
 
     private val tableHeaders: TableHeader<Meta> = buildList {
@@ -367,32 +414,75 @@ public class PlcTagTable(
         addAll(propertyColumnHeaders)
     }
 
+
+    override suspend fun readProperty(propertyName: String): Meta =
+        if (propertyName.endsWith(TagState.TAG_QUALITY_SUFFIX)) {
+            readTagQuality(propertyName.removeSuffix(TagState.TAG_QUALITY_SUFFIX)).value
+        } else {
+            readTag(propertyName)
+        }
+
+    override suspend fun writeProperty(propertyName: String, value: Meta) {
+        error("Write is not supported")
+    }
+
+    override suspend fun execute(
+        actionName: String,
+        argument: Meta?
+    ): Meta? {
+        error("Actions are not supported")
+    }
+
     /**
      * Read current values of all properties
      */
-    override fun readAll(): Map<String, Meta> = values
+    override fun readAllValues(): Map<String, Meta> =  values.filter { !it.key.endsWith(TagState.TAG_QUALITY_SUFFIX) }.mapValues { it.value.value }
 
 
     public override fun readTimeSeries(
         interval: Duration,
+        withTagQuality: Boolean,
+        includeOldValues: Boolean
     ): TimeSeriesRows<Meta> {
+        val headers = if (withTagQuality) {
+            tableHeaders + propertyColumnHeaders.map {
+                SimpleColumnHeader<Meta>(it.name + TagState.TAG_QUALITY_SUFFIX, typeOf<Meta>(), Meta.EMPTY)
+            }
+        } else tableHeaders
+
         val rowFlow: SharedFlow<TimeSeriesValues<Meta>> = flow {
             while (true) {
-                //FIXME process read errors
-                val values = propertyColumnHeaders.associate { it.name to read(it.name) }
-                emit(ValueWithTime(values, clock.now()))
+                val currentTime = clock.now()
+                val values = buildMap {
+                    propertyColumnHeaders.forEach {
+                        val valueWithTime = readTagWithTime(it.name)
+                        // don't put value if !writeOldValues and value is too old
+                        if (includeOldValues || (currentTime - valueWithTime.time) < interval) {
+                            put(it.name, valueWithTime.value)
+                            // include quality if requested
+                            if (withTagQuality) {
+                                put(it.name + TagState.TAG_QUALITY_SUFFIX, readTagQuality(it.name).value)
+                            }
+                        }
+                    }
+                }
+
+                emit(ValueWithTime(values, currentTime))
                 delay(interval)
             }
         }.shareIn(this, SharingStarted.WhileSubscribed())
-        return TimeSeriesRowsFlow(tableHeaders, rowFlow)
+        return TimeSeriesRowsFlow(headers, rowFlow)
     }
-
-    private val stateCache = mutableMapOf<String, ValueState<Meta>>()
 
     /**
      * Create or get cached [ValueState] for a property of a [TagTable]. Only one [ValueState] with a given tag exists for the table
      */
-    override fun valueState(tag: String): ValueState<Meta> = stateCache.getOrPut(tag) {
-        TagTableValueState(this, tag)
+    override fun subscribe(tag: String): ValueState<Meta> = values[tag] ?: error("Tag $tag not found")
+
+    public companion object {
+        /**
+         * A prefix name for device messages describing sources behavior
+         */
+        public const val SOURCE_DEVICE_KEY: String = "source"
     }
 }

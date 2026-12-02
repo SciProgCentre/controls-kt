@@ -7,7 +7,7 @@ import space.kscience.controls.api.LifecycleState.*
 import space.kscience.controls.manager.DeviceManager
 import space.kscience.controls.manager.install
 import space.kscience.controls.spec.DevicePropertySpec
-import space.kscience.controls.spec.InternalDeviceAPI
+import space.kscience.controls.time.ValueWithTime
 import space.kscience.controls.time.clock
 import space.kscience.controls.time.deviceDispatcher
 import space.kscience.dataforge.context.*
@@ -30,20 +30,20 @@ import kotlin.time.Duration
  */
 public open class DeviceConstructor(
     final override val context: Context,
-    override val meta: Meta = Meta.EMPTY,
+    override val attributes: Meta = Meta.EMPTY,
 ) : Device, DeviceTree, CachingDevice, MutableConstructor {
 
     override val device: Device? get() = this
 
-    private val _constructorElements: MutableSet<ConstructorElement> = mutableSetOf()
-    override val constructorElements: Set<ConstructorElement> get() = _constructorElements
+    final override val constructorElements: Set<ConstructorElement>
+        field: MutableSet<ConstructorElement> = mutableSetOf()
 
     override fun registerElement(constructorElement: ConstructorElement) {
-        _constructorElements.add(constructorElement)
+        constructorElements.add(constructorElement)
     }
 
     override fun unregisterElement(constructorElement: ConstructorElement) {
-        _constructorElements.remove(constructorElement)
+        constructorElements.remove(constructorElement)
     }
 
     private class Property<T>(
@@ -53,9 +53,9 @@ public open class DeviceConstructor(
     ) {
         val valueAsMeta get() = converter.convert(state.value)
 
-        fun asMetaValueState() = state.map(converter::convert)
+        fun asMetaValueState(): ValueStateWithDependencies<Meta> = state.map(converter::convert)
 
-        fun setMeta(meta: Meta) {
+        fun setRawValue(meta: Meta) {
             check(state is MutableValueState) { "Can't write to read-only property" }
 
             state.value = converter.read(meta)
@@ -72,20 +72,16 @@ public open class DeviceConstructor(
             ?.let { action(it)?.let { outputConverter.convert(it) } }
     }
 
+    final override val messageFlow: Flow<DeviceMessage>
+        field = MutableSharedFlow<DeviceMessage>()
 
-    private val sharedMessageFlow = MutableSharedFlow<DeviceMessage>()
-
-    override val messageFlow: Flow<DeviceMessage>
-        get() = sharedMessageFlow
-
-    @OptIn(ExperimentalCoroutinesApi::class)
     override val coroutineContext: CoroutineContext = context.newCoroutineContext(
         SupervisorJob(context.coroutineContext[Job]) +
                 context.deviceDispatcher +
                 CoroutineName("Device $id") +
                 CoroutineExceptionHandler { _, throwable ->
                     context.launch {
-                        sharedMessageFlow.emit(
+                        messageFlow.emit(
                             DeviceErrorMessage(
                                 time = clock.now(),
                                 errorMessage = throwable.message,
@@ -98,32 +94,35 @@ public open class DeviceConstructor(
                 }
     )
 
+    final override val children: Map<String, DeviceTree>
+        field = hashMapOf<String, DeviceTree>()
 
-    private val _devices = hashMapOf<String, DeviceTree>()
-
-    override val children: Map<String, DeviceTree> get() = _devices
+    override val treeMessageFlow: Flow<DeviceTreeMessage> get() = messageFlow.filterIsInstance<DeviceTreeMessage>()
 
     /**
      * Register and initialize (synchronize child's lifecycle state with group state) a new device tree in this group.
      */
     public fun <DT : DeviceTree> installTree(deviceName: String, child: DT): DT {
-        require(_devices[deviceName] == null) { "A child device with name $deviceName already exists" }
+        require(children[deviceName] == null) { "A child device with name $deviceName already exists" }
         //start the child device if this device is started
         if (isStarted()) child.start()
-        _devices[deviceName] = child
+        children[deviceName] = child
         if (child is Constructor) {
             registerElement(ChildConstructorElement(Name.of(deviceName), child))
+        }
+        launch {
+            messageFlow.emit(DeviceTreeChildDeviceChangedMessage(clock.now(), deviceName, Name.EMPTY))
         }
         return child
     }
 
-    private val properties: MutableMap<Name, Property<*>> = hashMapOf()
+    private val properties: MutableMap<String, Property<*>> = hashMapOf()
 
     /**
      * Get property with given [propertyName] as a [ValueState]. If the property is not found, throws an error.
      */
     public fun <T> propertyAsState(propertyName: String, converter: MetaConverter<T>): ValueState<T> {
-        val prop = properties[propertyName.parseAsName()] ?: error("Property with name $propertyName not found")
+        val prop = properties[propertyName] ?: error("Property with name $propertyName not found")
         return if (prop.converter == converter) {
             @Suppress("UNCHECKED_CAST")
             prop.state as ValueState<T>
@@ -141,15 +140,15 @@ public open class DeviceConstructor(
         descriptor: PropertyDescriptor,
         state: S,
     ): S {
-        val name = descriptor.name.parseAsName()
+        val name = descriptor.name
         require(properties[name] == null) { "Can't add property with name $name. It already exists." }
         properties[name] = Property(state, converter, descriptor)
-        state.subscribe().map(converter::convert).onEach {
-            sharedMessageFlow.emit(
+        state.subscribeWithTime().onEach { (value, time) ->
+            messageFlow.emit(
                 PropertyChangedMessage(
-                    time = clock.now(),
+                    time = time,
                     property = descriptor.name,
-                    value = it
+                    value = converter.convert(value)
                 )
             )
         }.launchIn(this)
@@ -185,40 +184,42 @@ public open class DeviceConstructor(
         get() = actions.values.map { it.descriptor }
 
     override suspend fun readProperty(propertyName: String): Meta =
-        properties[propertyName.parseAsName()]?.valueAsMeta
+        properties[propertyName]?.valueAsMeta
             ?: error("Property with name $propertyName not found")
 
-    override fun getCachedProperty(propertyName: String): Meta? = properties[propertyName.parseAsName()]?.valueAsMeta
-
-    @InternalDeviceAPI
-    override fun setCachedProperty(propertyName: String, value: Meta?) {
-        //does nothing for this implementation
-    }
+    override fun getCachedProperty(propertyName: String): Meta? = properties[propertyName]?.valueAsMeta
 
     override suspend fun writeProperty(propertyName: String, value: Meta) {
-        val property = properties[propertyName.parseAsName()] ?: error("Property with name $propertyName not found")
-        property.setMeta(value)
+        val property = properties[propertyName] ?: error("Property with name $propertyName not found")
+        property.setRawValue(value)
     }
 
+    override fun subscribeToProperty(propertyName: String): Flow<ValueWithTime<Meta>> =
+        properties[propertyName]?.asMetaValueState()?.subscribeWithTime() ?: error("Property with name $propertyName not found")
+
+    override suspend fun invalidate(propertyName: String) {
+        //do nothing
+    }
 
     override suspend fun execute(actionName: String, argument: Meta?): Meta? {
         val action: Action<*, *> = actions[actionName] ?: error("Action with name $actionName not found")
         return action(argument)
     }
 
-    final override var lifecycleState: LifecycleState = LifecycleState.STOPPED
+    final override var lifecycleState: LifecycleState = STOPPED
         private set
 
 
     private suspend fun setLifecycleState(lifecycleState: LifecycleState) {
         this.lifecycleState = lifecycleState
-        sharedMessageFlow.emit(
+        messageFlow.emit(
             DeviceLifeCycleMessage(clock.now(), lifecycleState)
         )
     }
 
 
     override suspend fun start() {
+        if (isStarted()) return
         super<CachingDevice>.start()
         setLifecycleState(STARTING)
         children.values.forEach {
@@ -237,7 +238,9 @@ public open class DeviceConstructor(
 
     override val clock: Clock = context.clock
 
-    public companion object
+    public companion object {
+        public const val METADATA_KEY: String = "metadata"
+    }
 }
 
 /**
@@ -258,10 +261,10 @@ public fun <D : Device> DeviceConstructor.install(deviceName: String, device: D)
 
 public fun DeviceManager.install(
     name: String = "@group",
-    meta: Meta = Meta.EMPTY,
+    attributes: Meta = Meta.EMPTY,
     block: DeviceConstructor.() -> Unit,
 ): DeviceConstructor {
-    val group = DeviceConstructor(context, meta).apply(block)
+    val group = DeviceConstructor(context, attributes).apply(block)
     install(name, group)
 
     return group
@@ -269,9 +272,9 @@ public fun DeviceManager.install(
 
 public fun Context.install(
     name: String = "@group",
-    meta: Meta = Meta.EMPTY,
+    attributes: Meta = Meta.EMPTY,
     block: DeviceConstructor.() -> Unit,
-): DeviceConstructor = request(DeviceManager).install(name, meta, block)
+): DeviceConstructor = request(DeviceManager).install(name, attributes, block)
 
 public fun <D : Device> DeviceConstructor.install(device: D): D = install(device.id, device)
 
@@ -288,8 +291,22 @@ public fun <D : Device> DeviceConstructor.install(
     deviceMeta: Meta? = null,
     metaLocation: Name = Name.of(name),
 ): D {
-    val newDevice = factory.build(context, Laminate(deviceMeta, meta[metaLocation]))
+    val newDevice = factory.build(context, Laminate(deviceMeta, attributes[metaLocation]))
     install(name, newDevice)
+    return newDevice
+}
+
+/**
+ * Add a device tree creating intermediate groups if necessary. If device with given [name] already exists, throws an error.
+ */
+public fun <DT : DeviceTree> DeviceConstructor.installTree(
+    name: String,
+    factory: Factory<DT>,
+    deviceMeta: Meta? = null,
+    metaLocation: Name = Name.of(name),
+): DT {
+    val newDevice = factory.build(context, Laminate(deviceMeta, attributes[metaLocation]))
+    installTree(name, newDevice)
     return newDevice
 }
 
@@ -297,12 +314,12 @@ public fun <D : Device> DeviceConstructor.install(
  * Create or edit a group with a given [name].
  */
 public fun DeviceConstructor.install(name: String, block: DeviceConstructor.() -> Unit): DeviceConstructor =
-    install(name, DeviceConstructor(context, meta).apply(block))
+    install(name, DeviceConstructor(context, attributes).apply(block))
 
 /**
  * Register read-only property based on [state]
  */
-public fun <T : Any> DeviceConstructor.registerProperty(
+public fun <T> DeviceConstructor.registerProperty(
     name: String,
     converter: MetaConverter<T>,
     state: ValueState<T>,
@@ -310,7 +327,10 @@ public fun <T : Any> DeviceConstructor.registerProperty(
 ) {
     registerProperty(
         converter,
-        PropertyDescriptor(name).apply(descriptorBuilder),
+        PropertyDescriptor(name).apply {
+            converter.descriptor?.let { metaDescriptor = it }
+            descriptorBuilder()
+        },
         state
     )
 }
@@ -318,7 +338,7 @@ public fun <T : Any> DeviceConstructor.registerProperty(
 /**
  * Register a mutable property based on mutable [state]
  */
-public fun <T : Any> DeviceConstructor.registerMutableProperty(
+public fun <T> DeviceConstructor.registerMutableProperty(
     name: String,
     converter: MetaConverter<T>,
     state: MutableValueState<T>,
@@ -326,7 +346,10 @@ public fun <T : Any> DeviceConstructor.registerMutableProperty(
 ) {
     registerProperty(
         converter,
-        PropertyDescriptor(name).apply(descriptorBuilder),
+        PropertyDescriptor(name).apply {
+            converter.descriptor?.let { metaDescriptor = it }
+            descriptorBuilder()
+        },
         state
     )
 }
@@ -336,15 +359,31 @@ public fun <T : Any> DeviceConstructor.registerMutableProperty(
  * Create a new virtual mutable state and a property based on it.
  * @return the mutable state used in property
  */
-public fun <T : Any> DeviceConstructor.registerVirtualProperty(
+public fun <T> DeviceConstructor.registerVirtualProperty(
     name: String,
     initialValue: T,
     converter: MetaConverter<T>,
     descriptorBuilder: PropertyDescriptor.() -> Unit = {},
 ): MutableValueState<T> {
-    val state = MutableValueState<T>(initialValue)
+    val state = this@registerVirtualProperty.VirtualValueState<T>(initialValue)
     registerMutableProperty(name, converter, state, descriptorBuilder)
     return state
+}
+
+/**
+ * Register a new property based on a reference to another device property.
+ *
+ * The property will be available even if the referenced property is not yet registered.
+ */
+public fun DeviceConstructor.registerReferenceProperty(
+    name: String,
+    deviceName: Name,
+    propertyName: String,
+    descriptorBuilder: PropertyDescriptor.() -> Unit = {},
+): ValueState<Meta> {
+    val property = resolvePropertyState(deviceName, propertyName)
+    registerProperty(name, MetaConverter.meta, property, descriptorBuilder)
+    return property
 }
 
 /**
@@ -352,13 +391,13 @@ public fun <T : Any> DeviceConstructor.registerVirtualProperty(
  */
 public fun <D : Device> DeviceConstructor.device(
     factory: Factory<D>,
-    meta: Meta? = null,
+    attributes: Meta? = null,
     nameOverride: String? = null,
     metaLocation: Name? = null,
 ): PropertyDelegateProvider<DeviceConstructor, ReadOnlyProperty<DeviceConstructor, D>> =
     PropertyDelegateProvider { _: DeviceConstructor, property: KProperty<*> ->
         val name = nameOverride ?: property.name
-        val device = install(name, factory, meta, metaLocation ?: Name.of(name))
+        val device = install(name, factory, attributes, metaLocation ?: Name.of(name))
         ReadOnlyProperty { _: DeviceConstructor, _ ->
             device
         }
@@ -387,7 +426,10 @@ public fun <T, S : ValueState<T>> DeviceConstructor.property(
 ): PropertyDelegateProvider<DeviceConstructor, ReadOnlyProperty<DeviceConstructor, S>> =
     PropertyDelegateProvider { _: DeviceConstructor, property ->
         val name = nameOverride ?: property.name
-        val descriptor = PropertyDescriptor(name).apply(descriptorBuilder)
+        val descriptor = PropertyDescriptor(name).apply {
+            converter.descriptor?.let { metaDescriptor = it }
+            descriptorBuilder()
+        }
         registerProperty(converter, descriptor, state)
         ReadOnlyProperty { _: DeviceConstructor, _ ->
             state
@@ -397,7 +439,7 @@ public fun <T, S : ValueState<T>> DeviceConstructor.property(
 /**
  * Register an external state as a property
  */
-public fun <T : Any> DeviceConstructor.property(
+public fun <T> DeviceConstructor.property(
     metaConverter: MetaConverter<T>,
     reader: suspend () -> T,
     readInterval: Duration,
@@ -419,7 +461,7 @@ public fun <T : Any> DeviceConstructor.property(
 /**
  * Create and register a mutable external state as a property
  */
-public fun <T : Any> DeviceConstructor.mutableProperty(
+public fun <T> DeviceConstructor.mutableProperty(
     metaConverter: MetaConverter<T>,
     reader: suspend () -> T,
     writer: suspend (T) -> Unit,
@@ -450,10 +492,11 @@ public fun <T> DeviceConstructor.virtualProperty(
     nameOverride: String? = null,
 ): PropertyDelegateProvider<DeviceConstructor, ReadOnlyProperty<DeviceConstructor, MutableValueState<T>>> = property(
     converter = metaConverter,
-    state = MutableValueState(initialState, clock),
+    state = VirtualValueState(initialState, clock),
     descriptorBuilder = descriptorBuilder,
     nameOverride = nameOverride,
 )
+
 
 /**
  * Registers a property for this device group. The property is specified using the given

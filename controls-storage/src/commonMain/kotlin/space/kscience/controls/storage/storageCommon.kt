@@ -8,8 +8,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import space.kscience.controls.api.DeviceMessage
+import space.kscience.controls.api.deviceMessageFlow
 import space.kscience.controls.manager.DeviceManager
-import space.kscience.controls.manager.messageFlow
 import space.kscience.dataforge.context.Factory
 import space.kscience.dataforge.context.debug
 import space.kscience.dataforge.context.logger
@@ -60,14 +60,14 @@ public fun <T> Flow<T>.timeWindowed(duration: Duration): Flow<List<T>> = channel
  * @return Job which responsible for our storage
  */
 public fun DeviceManager.storeMessages(
-    factory: Factory<DeviceMessageStorage>,
+    factory: Factory<WriteableDeviceMessageStorage>,
     batchWindow: Duration? = null,
     filterCondition: suspend (DeviceMessage) -> Boolean = { true },
 ): Job {
     val storage = factory.build(context, meta)
     logger.debug { "Message storage with meta = $meta created" }
 
-    return messageFlow().filter(filterCondition).let {
+    return deviceMessageFlow().filter(filterCondition).let {
         //if batch window is specified, group messages into batches and write them to storage
         if (batchWindow != null) {
             it.timeWindowed(batchWindow).onEach { messages ->

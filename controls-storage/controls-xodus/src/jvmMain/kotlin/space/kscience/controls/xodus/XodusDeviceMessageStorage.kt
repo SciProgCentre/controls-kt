@@ -11,12 +11,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import space.kscience.controls.api.DeviceMessage
 import space.kscience.controls.storage.DeviceMessageStorage
+import space.kscience.controls.storage.WriteableDeviceMessageStorage
 import space.kscience.dataforge.context.Context
 import space.kscience.dataforge.context.Factory
 import space.kscience.dataforge.context.request
 import space.kscience.dataforge.io.IOPlugin
 import space.kscience.dataforge.io.workDirectory
 import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.put
 import space.kscience.dataforge.meta.string
 import space.kscience.dataforge.misc.DFExperimental
 import space.kscience.dataforge.names.Name
@@ -38,7 +40,7 @@ internal fun StoreTransaction.writeMessage(message: DeviceMessage): Unit {
     message.targetDevice?.let {
         entity.setProperty(DeviceMessage::targetDevice.name, it.toString())
     }
-    entity.setProperty(DeviceMessage::targetDevice.name, message.time.toString())
+    entity.setProperty(DeviceMessage::time.name, message.time.toString())
     entity.setBlobString("json", Json.encodeToString(json))
 }
 
@@ -57,7 +59,7 @@ private fun Entity.timeInRange(range: ClosedRange<Instant>?): Boolean {
 
 public class XodusDeviceMessageStorage(
     private val entityStore: PersistentEntityStore,
-) : DeviceMessageStorage, AutoCloseable {
+) : WriteableDeviceMessageStorage{
 
     override suspend fun write(event: DeviceMessage) {
         entityStore.executeInTransaction { txn ->
@@ -107,6 +109,11 @@ public class XodusDeviceMessageStorage(
             )
         }
     }.asFlow()
+
+    override fun toMeta(): Meta = Meta {
+        "type" put "xodus"
+        "location" put entityStore.location
+    }
 
     override fun close() {
         entityStore.close()

@@ -2,11 +2,16 @@
 
 An API for stand-alone Controls-kt device or a hub.
 
+## Documentation
+
+- [File Device Message Storage](./docs/fileDeviceMessageStorage.md): Local filesystem-based storage for `DeviceMessage` events with JSONL partitioning, automatic rotation, background ZIP/DEFLATE compression, and reactive querying.
+
+
 ## Usage
 
 ## Artifact:
 
-The Maven coordinates of this project are `space.kscience:controls-storage:0.4.0`.
+The Maven coordinates of this project are `space.kscience:controls-storage:0.5.0`.
 
 **Gradle Kotlin DSL:**
 ```kotlin
@@ -16,6 +21,6 @@ repositories {
 }
 
 dependencies {
-    implementation("space.kscience:controls-storage:0.4.0")
+    implementation("space.kscience:controls-storage:0.5.0")
 }
 ```

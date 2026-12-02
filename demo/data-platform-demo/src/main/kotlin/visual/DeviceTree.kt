@@ -22,7 +22,14 @@ import space.kscience.controls.api.Device
 import space.kscience.controls.api.DeviceTree
 import space.kscience.controls.compose.asComposeState
 import space.kscience.controls.constructor.propertyAsState
+import space.kscience.controls.nullable
+import space.kscience.controls.storage.ExportColumn
+import space.kscience.controls.utilities.Alarm
+import space.kscience.controls.utilities.AlarmState
+import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaConverter
+import space.kscience.dataforge.meta.get
+import space.kscience.dataforge.meta.string
 import space.kscience.dataforge.names.Name
 import space.kscience.dataforge.names.lastOrNull
 import space.kscience.dataforge.names.plus
@@ -33,7 +40,7 @@ import space.kscience.dataforge.names.plus
 @Composable
 fun DeviceTree(
     node: DeviceTree,
-    selectedProperties: Set<Pair<Name, String>>,
+    selectedProperties: Set<ExportColumn>,
     onSelectProperty: (deviceName: Name, propertyName: String, selected: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -57,7 +64,7 @@ private fun LazyListScope.renderDeviceNode(
     name: Name,
     node: DeviceTree,
     expandedNodes: MutableMap<Name, Boolean>,
-    selectedProperties: Set<Pair<Name, String>>,
+    selectedProperties: Set<ExportColumn>,
     onSelectProperty: (deviceName: Name, propertyName: String, selected: Boolean) -> Unit,
     level: Int
 ) {
@@ -98,9 +105,10 @@ private fun LazyListScope.renderDeviceNode(
                     PropertyNode(
                         device = device,
                         propertyName = descriptor.name,
-                        isSelected = selectedProperties.contains(name to descriptor.name),
+                        isSelected = selectedProperties.contains(ExportColumn(name, descriptor.name)),
                         onSelect = { onSelectProperty(name, descriptor.name, it) },
-                        level = level + 1
+                        level = level + 1,
+                        propertyMetadata = descriptor.metadata
                     )
                 }
             }
@@ -129,8 +137,12 @@ fun PropertyNode(
     propertyName: String,
     isSelected: Boolean,
     onSelect: (Boolean) -> Unit,
-    level: Int
+    level: Int,
+    propertyMetadata: Meta
 ) {
+    val deviceWidget = device.attributes["widget"].string
+    val propertyWidget = propertyMetadata["widget"].string
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -138,22 +150,56 @@ fun PropertyNode(
             .padding(start = (level * 16).dp)
             .padding(vertical = 2.dp)
     ) {
-        Checkbox(
-            checked = isSelected,
-            onCheckedChange = onSelect
-        )
+        if(propertyWidget == null) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = onSelect,
+                enabled = device !is Alarm
+            )
+        }
         Text(
             text = propertyName,
             style = MaterialTheme.typography.bodyMedium
         )
-        if (isSelected) {
-            val value = device.propertyAsState(propertyName, MetaConverter.double, Double.NaN).asComposeState()
+
+        Spacer(modifier = Modifier.weight(1.0f))
+
+        if (deviceWidget == "alarm" && propertyName == "state") {
+            val value = device.propertyAsState(
+                propertyName = propertyName,
+                metaConverter = MetaConverter.serializable<AlarmState>(),
+                initialValue = AlarmState("", null)
+            ).asComposeState()
 
             Text(
-                text = " : ${String.format("%.2f", value.value)}",
+                text = value.value.message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.secondary
+                color = MaterialTheme.colorScheme.error
             )
+        } else if (propertyWidget == "alarm.state") {
+            val value = device.propertyAsState(
+                propertyName = propertyName,
+                metaConverter = MetaConverter.meta,
+                initialValue =Meta.EMPTY
+            ).asComposeState()
+
+            value.value["message"].string?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        } else {
+            if (isSelected) {
+                val value = device.propertyAsState(propertyName, MetaConverter.double.nullable(), null).asComposeState()
+
+                Text(
+                    text = " : ${String.format("%.2f", value.value)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
         }
     }
 }

@@ -35,14 +35,14 @@ public class ContinuousBuffer<U : UnitsOfMatter, T : Amount<U>>(
     override val consumerRequest: LateBindValueState<AmountPerSecond<U>> = LateBindValueState(AmountPerSecond.zero()),
     initialLevel: T = consumerAlgebra.zero,
     externalTimer: TimerState? = null,
-    meta: Meta = Meta.EMPTY
-) : DeviceConstructor(context, meta),
+    attributes: Meta = Meta.EMPTY
+) : DeviceConstructor(context, attributes),
     ContinuousProducer<U, T>,
     ContinuousConsumer<U, T> {
 
     override val producerAlgebra: AmountAlgebra<U, T> get() = consumerAlgebra
 
-    private val _content: MutableValueState<T> = MutableValueState(initialLevel)
+    private val _content: MutableValueState<T> = this@ContinuousBuffer.VirtualValueState(initialLevel)
 
     public val content: ValueState<T> get() = _content
 

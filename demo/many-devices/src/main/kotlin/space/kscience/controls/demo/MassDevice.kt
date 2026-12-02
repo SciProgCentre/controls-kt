@@ -23,6 +23,7 @@ import space.kscience.dataforge.context.request
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.get
 import space.kscience.dataforge.meta.int
+import space.kscience.dataforge.meta.put
 import space.kscience.magix.api.MagixEndpoint
 import space.kscience.magix.api.subscribe
 import space.kscience.magix.rsocket.rSocketStreamWithTcp
@@ -42,6 +43,7 @@ import kotlin.random.Random
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 
 
@@ -60,8 +62,8 @@ object MassDevice : DeviceWithStateFactory<MassDeviceState>() {
     val value by doubleProperty { incrementValue }
 
     context(device: DeviceBase)
-    override suspend fun createState(): MassDeviceState = MassDeviceState(device.meta["seed"].int ?: 0).also {
-        device.doRecurring((device.meta["delay"].int ?: 5).milliseconds) {
+    override suspend fun createState(): MassDeviceState = MassDeviceState(device.attributes["seed"].int ?: 0).also {
+        device.doRecurring((device.attributes["delay"].int ?: 5).milliseconds) {
             device.read(value)
         }
     }
@@ -124,7 +126,7 @@ suspend fun main() {
             }.launchIn(this)
 
             while (isActive) {
-                delay(1000)
+                delay(1.seconds)
                 mutex.withLock {
                     val sorted = max.mapKeys { it.key.substring(6).toInt() }.toSortedMap()
                     latest.clear()

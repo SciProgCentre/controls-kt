@@ -37,9 +37,15 @@ Example view of a demo:
 
 ![](docs/pictures/demo-view.png)
 
+## Compatibility
+
+* JDK 25 to build.
+* Different modules support different Kotlin Multiplatform targets. Core supports JVM, JS, WasmJS and native targets (linux, mingw, ios).
+
 ## Documentation
 
 * [Creating a device](docs/Device%20and%20DeviceSpec.md)
+* [Storage strategies](docs/storage.md)
 
 ## Modules
 
@@ -74,6 +80,11 @@ Example view of a demo:
 > - [clock](controls-core/src/commonMain/kotlin/space/kscience/controls/time) : Clock management and time manipulation (virtual and compressed time)
 
 
+### [controls-expressions](controls-expressions)
+> Mathematical expressions and functions.
+>
+> **Maturity**: EXPERIMENTAL
+
 ### [controls-jupyter](controls-jupyter)
 >
 > **Maturity**: EXPERIMENTAL
@@ -97,7 +108,6 @@ Example view of a demo:
 > - [modbusRegistryMap](controls-modbus/src/main/kotlin/space/kscience/controls/modbus/ModbusRegistryMap.kt) : Type-safe modbus registry map. Allows to define both single-register and multi-register entries (using DataForge IO). 
 Automatically checks consistency.
 > - [modbusProcessImage](controls-modbus/src/main/kotlin/space/kscience/controls/modbus/DeviceProcessImage.kt) : Binding of slave (server) modbus device to Controls-kt device
-> - [modbusDevice](controls-modbus/src/main/kotlin/space/kscience/controls/modbus/ModbusDevice.kt) : A device with additional methods to work with modbus registers.
 
 
 ### [controls-opcua](controls-opcua)
@@ -158,6 +168,11 @@ a compiler for Structured Text (ST), and a runtime for executing IL programs.
 >
 > **Maturity**: EXPERIMENTAL
 
+### [controls-utilities](controls-utilities)
+> Utility devices
+>
+> **Maturity**: EXPERIMENTAL
+
 ### [controls-vision](controls-vision)
 > Dashboard and visualization extensions for devices
 >
@@ -195,7 +210,7 @@ a compiler for Structured Text (ST), and a runtime for executing IL programs.
 ### [controls-storage/controls-xodus](controls-storage/controls-xodus)
 > An implementation of controls-storage on top of JetBrains Xodus.
 >
-> **Maturity**: PROTOTYPE
+> **Maturity**: DEPRECATED
 
 ### [demo/constructor](demo/constructor)
 >
@@ -264,7 +279,7 @@ a compiler for Structured Text (ST), and a runtime for executing IL programs.
 
 ### [magix/magix-storage/magix-storage-xodus](magix/magix-storage/magix-storage-xodus)
 >
-> **Maturity**: PROTOTYPE
+> **Maturity**: DEPRECATED
 
 
 ### `demo` module

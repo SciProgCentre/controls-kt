@@ -1,8 +1,8 @@
 [versions]
 
-dataforge = "0.11.1"
+dataforge = "0.13.0"
 visionforge = "0.5.2"
-kmath = "0.5.0"
+kmath = "0.6.0"
 
 rsocket = "0.20.0"
 xodus = "2.0.1"
@@ -14,8 +14,6 @@ jSerialComm = "2.11.4"
 
 tornadofx = "1.7.20"
 
-logback = "1.2.11"
-
 hivemq = "1.3.12"
 
 rabbitmq = "5.14.2"
@@ -26,10 +24,10 @@ kmongo = "4.5.1"
 
 j2mod = "3.3.0"
 
-milo = "1.1.1"
+milo = "1.1.7"
 
-pi4j = "4.0.0"
-#pi4j-ktx = "4.0.0"
+pi4j = "4.0.2"
+pi4j-ktx = "4.0.0"
 
 plc4j = "0.13.1"
 
@@ -40,6 +38,7 @@ testcontainers = "1.21.0"
 dataforge-io = { module = "space.kscience:dataforge-io", version.ref = "dataforge" }
 dataforge-meta = { module = "space.kscience:dataforge-meta", version.ref = "dataforge" }
 tables-kt = { module = "space.kscience:tables-kt", version.ref = "dataforge" }
+tables-csv = { module = "space.kscience:tables-kt-csv", version.ref = "dataforge" }
 
 parsus = { module = "me.alllex.parsus:parsus", version.ref = "parsus" }
 
@@ -67,8 +66,6 @@ plotlykt-core = { module = "space.kscience:plotly-kt-core", version.ref = "visio
 
 plotlykt-server = { module = "space.kscience:plotly-kt-server", version.ref = "visionforge" }
 
-logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
-
 hivemq-mqtt-client = { module = "com.hivemq:hivemq-mqtt-client", version.ref = "hivemq" }
 
 rabbitmq-amqp-client = { module = "com.rabbitmq:amqp-client", version.ref = "rabbitmq" }
@@ -89,10 +86,10 @@ milo-sdk-core = { module = "org.eclipse.milo:milo-sdk-core", version.ref = "milo
 milo-dtd-core = { module = "org.eclipse.milo:milo-dtd-core", version.ref = "milo" }
 milo-server = { module = "org.eclipse.milo:milo-sdk-server", version.ref = "milo" }
 
-#pi4j-ktx = { module = "com.pi4j:pi4j-ktx", version.ref = "pi4j-ktx" }
 pi4j-core = { module = "com.pi4j:pi4j-core", version.ref = "pi4j" }
 pi4j-plugin-raspberrypi = { module = "com.pi4j:pi4j-plugin-raspberrypi", version.ref = "pi4j" }
 pi4j-plugin-pigpio = { module = "com.pi4j:pi4j-plugin-pigpio", version.ref = "pi4j" }
+pi4j-ktx = { module = "com.pi4j:pi4j-ktx", version.ref = "pi4j-ktx" }
 
 plc4j-spi = { module = "org.apache.plc4x:plc4j-spi", version.ref = "plc4j" }
 
@@ -103,20 +100,26 @@ visionforge-compose-html = { module = "space.kscience:visionforge-compose-html",
 
 sciprog-maps-compose = { module = "space.kscience:maps-kt-compose", version = "0.3.0" }
 
-lets-plot-kotlin-kernel = "org.jetbrains.lets-plot:lets-plot-kotlin-kernel:4.13.0"
-lets-plot-common = "org.jetbrains.lets-plot:lets-plot-common:4.9.0"
-lets-plot-compose = "org.jetbrains.lets-plot:lets-plot-compose:3.1.0"
+lets-plot-kotlin-kernel = "org.jetbrains.lets-plot:lets-plot-kotlin-kernel:4.15.0"
+lets-plot-common = "org.jetbrains.lets-plot:lets-plot-common:4.11.0"
+lets-plot-compose = "org.jetbrains.lets-plot:lets-plot-compose:3.2.2"
 
 kmath-core = { module = "space.kscience:kmath-core", version.ref = "kmath" }
 kmath-stat = { module = "space.kscience:kmath-stat", version.ref = "kmath" }
+kmath-ast = { module = "space.kscience:kmath-ast", version.ref = "kmath" }
 
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 testcontainers-junit = { module = "org.testcontainers:junit-jupiter", version.ref = "testcontainers" }
 testcontainers-hivemq = { module = "org.testcontainers:hivemq", version.ref = "testcontainers" }
 
+cache4k = "io.github.reactivecircus.cache4k:cache4k:0.14.0"
+
+turbine = "app.cash.turbine:turbine:1.2.1"
+
 # Buildscript
 
 [plugins]
 
+compose-jb = {id = "org.jetbrains.compose", version.ref = "compose" }
 versions = "com.github.ben-manes.versions:0.51.0"
 versions-update = "nl.littlerobots.version-catalog-update:0.8.4"

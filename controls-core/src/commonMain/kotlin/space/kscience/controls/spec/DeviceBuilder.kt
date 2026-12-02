@@ -1,6 +1,5 @@
 package space.kscience.controls.spec
 
-import space.kscience.controls.api.CachingDevice
 import space.kscience.controls.api.Device
 import space.kscience.controls.api.DeviceFactory
 import space.kscience.controls.api.PropertyDescriptor
@@ -19,18 +18,16 @@ public class DevicePropertySpecWithDefault<T>(
 ) : DevicePropertySpec<T>
 
 private class LogicalPropertyAccessor<T>(
-    private val device: CachingDevice,
     override val spec: DevicePropertySpecWithDefault<T>,
 ) : PropertyReader<T>, PropertyWriter<T> {
     context(device: DeviceBase)
     override suspend fun read(): T = device.getCachedProperty(spec.name)
-        ?.let { return spec.converter.read(it) }
+        ?.let { spec.converter.read(it) }
         ?: spec.defaultValue
 
     context(device: DeviceBase)
     override suspend fun write(value: T) {
-        @OptIn(InternalDeviceAPI::class)
-        device.setCachedProperty(spec.name, spec.converter.convert(value))
+        device.propertyChanged(spec.name, spec.converter.convert(value))
     }
 }
 
@@ -74,22 +71,24 @@ public class DeviceBuilder : DeviceFactory {
         buildActions.add(executor)
     }
 
-    private var onStartFunction: suspend DeviceBase.() -> Unit = {}
+    private var onStartFunction: (suspend DeviceBase.() -> Unit)? = null
 
     /**
      * Set on start function for the device. Only one function can be set.
      */
     public fun onStart(block: suspend DeviceBase.() -> Unit) {
         //TODO consider multiple onStart functions
+        if(onStartFunction != null) error("Only one onStart function can be set")
         onStartFunction = block
     }
 
-    private var onStopFunction: suspend DeviceBase.() -> Unit = {}
+    private var onStopFunction: (suspend DeviceBase.() -> Unit)? = null
 
     /**
      * Set on stop function for the device. Only one function can be set.
      */
     public fun onStop(block: suspend DeviceBase.() -> Unit) {
+        if(onStopFunction != null) error("Only one onStop function can be set")
         onStopFunction = block
     }
 
@@ -97,9 +96,11 @@ public class DeviceBuilder : DeviceFactory {
      * Create a device specification from the registered readers, writers, and actions.
      */
     public fun buildDeviceSpec(): DeviceSpec = DeviceSpec(
-        properties = (buildReaders.map { it.spec } + buildWriters.map { it.spec } + logicalProperties)
-            .distinct()
-            .associateBy { it.name },
+        properties = buildList {
+            buildReaders.forEach { add(it.spec) }
+            buildWriters.forEach { add(it.spec) }
+            addAll(logicalProperties)
+        }.distinct().associateBy { it.name },
         actions = buildActions.associate { it.spec.name to it.spec },
     )
 
@@ -108,32 +109,33 @@ public class DeviceBuilder : DeviceFactory {
     /**
      * Build a fully configured [DeviceBase] instance from the registered readers, writers, and actions.
      */
-    override fun buildDevice(context: Context, meta: Meta): DeviceBase = object : DeviceBase(context, meta) {
+    override fun buildDevice(context: Context, attributes: Meta): DeviceBase =
+        object : DeviceBase(context, attributes) {
 
-        //protective copy for all properties
+            //protective copy for all properties
 
-        override val readers: Map<String, PropertyReader<*>> = logicalProperties.associate { spec ->
-            spec.name to LogicalPropertyAccessor(device = this, spec = spec)
-        } + buildReaders.associateBy { it.spec.name }
+            override val readers: Map<String, PropertyReader<*>> = logicalProperties.associate { spec ->
+                spec.name to LogicalPropertyAccessor(spec = spec)
+            } + buildReaders.associateBy { it.spec.name }
 
-        override val writers: Map<String, PropertyWriter<*>> = logicalProperties.associate { spec ->
-            spec.name to LogicalPropertyAccessor(device = this, spec = spec)
-        } + buildWriters.associateBy { it.spec.name }
+            override val writers: Map<String, PropertyWriter<*>> = logicalProperties.associate { spec ->
+                spec.name to LogicalPropertyAccessor(spec = spec)
+            } + buildWriters.associateBy { it.spec.name }
 
-        override val actions: Map<String, ActionExecutor<*, *>> = buildActions.associateBy { it.spec.name }
+            override val actions: Map<String, ActionExecutor<*, *>> = buildActions.associateBy { it.spec.name }
 
-        override suspend fun onStart() {
-            super.onStart()
-            onStartFunction()
+            override suspend fun onStart() {
+                super.onStart()
+                onStartFunction?.invoke(this)
+            }
+
+            override suspend fun onStop() {
+                onStopFunction?.invoke(this)
+                super.onStop()
+            }
+
+            override fun toString(): String = "DeviceBuilder.DeviceBase(context=$context, meta=$attributes)"
         }
-
-        override suspend fun onStop() {
-            onStopFunction()
-            super.onStop()
-        }
-
-        override fun toString(): String = "DeviceBuilder.DeviceBase(context=$context, meta=$meta)"
-    }
 
 
     /**
@@ -187,13 +189,19 @@ public fun DeviceBuilder(spec: DeviceSpec? = null, builder: DeviceBuilder.() -> 
  */
 public fun Device(
     context: Context,
-    meta: Meta = Meta.EMPTY,
-    spec: DeviceSpec? = null,
+    attributes: Meta = Meta.EMPTY,
     builder: DeviceBuilder.() -> Unit
-): Device = DeviceBuilder().apply(builder).also {
-    if (spec != null) it.validateFor(spec)
-}.buildDevice(context, meta)
+): Device = DeviceBuilder().apply(builder).buildDevice(context, attributes)
 
+/**
+ * Create a spec-verified device with given [builder]
+ */
+public fun <S : DeviceSpec> SpecificDevice(
+    spec: S,
+    context: Context,
+    attributes: Meta = Meta.EMPTY,
+    builder: DeviceBuilder.() -> Unit
+): SpecificDevice<S> = DeviceBuilder().apply(builder).buildDevice(context, attributes).verifiedWith(spec)
 
 public fun <T> DeviceBuilder.reader(spec: DevicePropertySpec<T>, read: suspend context(DeviceBase) () -> T) {
     check(spec.isReadable) { "Property ${spec.name} is not readable" }

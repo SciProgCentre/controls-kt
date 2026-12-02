@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import space.kscience.dataforge.context.Global
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
 
 
 internal class AsynchronousPortIOTest {
@@ -32,7 +33,7 @@ internal class AsynchronousPortIOTest {
         val receiver = UdpPort.start(Global, "localhost", 8811, localPort = 8812)
         val sender = UdpPort.start(Global, "localhost", 8812, localPort = 8811)
 
-        delay(30)
+        delay(30.milliseconds)
         repeat(10) {
             sender.send("Line number $it\n")
         }

@@ -18,13 +18,25 @@ The module's architecture is built around several key entities:
 The central class that manages the lifecycle of connections to external sources. It contains the configuration (`DataPlatformConfiguration`) and caches clients for various protocols (OPC UA, PLC, Modbus), ensuring their reuse and correct closure.
 
 ### 2. DataPlatformDevice
-An implementation of the `Device` interface from `controls-core` that wraps `DataPlatform`. This allows representing a collection of data from various sources as a single virtual device. The device periodically polls sources according to configured timers and publishes property changes via `messageFlow`.
+An implementation of the `Device` interface from `controls-core` that wraps `DataPlatform`. This allows representing a collection of data from various sources as a single virtual device. The device periodically polls sources according to configured timers and publishes property changes via `deviceMessageFlow`.
 
 ### 3. Time Series Collection Mechanisms
 The module provides tools for working with streaming data:
 * **TimeSeriesSource**: an interface for a time series data source.
 * **TimeSeriesCollector**: a component that collects data from sources, aligns them on a time grid, and performs basic aggregation (e.g., averaging).
 * **RollingSeries**: a data structure for storing a fixed window of recent values (rolling window) using `kmath` buffers.
+
+### 4. Storage and Data Replay
+The module includes interval-indexed storage and playback for time-series tag table data:
+* **[Tag Table Storage and Reading](./docs/storage.md)**: Envelope-based binary file storage, directory partitioning, AVL interval tree index (`TableStorageIndex`), query engine (`selectRows`), and historical replay (`ReplayTagTable`).
+* **[AsyncRows Compression](./docs/compression.md)**: Row-level and column-level compression algorithms for time-series streams.
+
+### 5. Tag State and Quality Validation
+The module provides automated validation, provenance tracking, and health evaluation for tag values:
+* **[Tag State and Quality](./docs/tag-state-quality.md)**: Quality evaluation algorithms (OPC status verification, maximum age staleness checks, maximum delta limits), diagnostic states (`GOOD`, `BAD`, `READ_FAILED`, `NOT_CONNECTED`), and companion quality streams (`.@quality`).
+
+### 6. Declarative Configuration
+* **[TagTable Configuration JSON Specification](./docs/tagTableConfiguration.md)**: Declarative JSON format for manual or automated configuration of tag sources, timers, column mappings, and storage.
 
 ## Architectural Diagram
 

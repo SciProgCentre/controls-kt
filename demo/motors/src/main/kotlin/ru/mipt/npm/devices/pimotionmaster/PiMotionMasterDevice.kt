@@ -2,7 +2,6 @@
 
 package ru.mipt.npm.devices.pimotionmaster
 
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.transformWhile
@@ -10,7 +9,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import space.kscience.controls.api.DeviceTree
-import space.kscience.controls.duration
 import space.kscience.controls.ports.AsynchronousPort
 import space.kscience.controls.ports.KtorTcpPort
 import space.kscience.controls.ports.send
@@ -64,7 +62,6 @@ public class PiMotionMasterConnector(
     /**
      * Send a synchronous request and receive a list of lines as a response
      */
-    @OptIn(ExperimentalCoroutinesApi::class)
     public suspend fun request(command: String, vararg arguments: String): List<String> = mutex.withLock {
         try {
             withTimeout(timeoutValue) {
@@ -142,7 +139,7 @@ object PiMotionMaster : AbstractDeviceSpec(), Factory<DeviceTree> {
 
         var axes: Map<String, DeviceTree> = emptyMap()
 
-        val rootDevice = Device(context, meta, PiMotionMaster) {
+        val rootDevice = SpecificDevice(PiMotionMaster, context, meta) {
 
             logical(PiMotionMaster.timeout, 200.milliseconds)
 

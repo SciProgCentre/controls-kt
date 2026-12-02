@@ -10,27 +10,18 @@ import space.kscience.dataforge.io.dataType
 import space.kscience.dataforge.io.toByteArray
 import space.kscience.dataforge.meta.*
 import space.kscience.dataforge.misc.DfType
-import space.kscience.dataforge.names.getIndexedList
-import space.kscience.dataforge.names.parseAsName
-import space.kscience.tables.*
+import space.kscience.tables.MapRow
+import space.kscience.tables.RowTable
+import space.kscience.tables.Rows
+import space.kscience.tables.TableHeader
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlin.reflect.KType
 import kotlin.reflect.typeOf
 
-internal fun TableHeader<*>.toMeta(): Meta = Meta {
-    forEach { header ->
-        append("column", Meta {
-            "name" put header.name
-            header.meta.takeIf { !it.isEmpty() }.let {
-                "meta" put header.meta
-            }
-        })
-    }
-}
 
 /**
- * A converter implementation for transforming rows of data into a compressed envelope format
+ * A converter implementation for transforming rows of data into a compressed envelope format using json lines (jsonl) row representation
  * and vice versa, using serialization and meta-conversion tools.
  *
  * @param T The type of the data in the rows.
@@ -47,9 +38,9 @@ public class PlainRowsEnvelopeConverter<T>(
     override val envelopeType: String get() = ENVELOPE_TYPE
 
     override fun writeRows(rows: Rows<T>, meta: Meta): Envelope {
-        val headerMeta = rows.headers.toMeta()
+        val headerMeta = TableHeaderMetaConverter.convert(rows.headers)
         val meta = Meta {
-            "@header" put headerMeta
+            "header" put headerMeta
             Envelope.ENVELOPE_DESCRIPTION_KEY put """A Json array of objects representing rowsE."""
             Envelope.ENVELOPE_DATA_TYPE_KEY put envelopeType
             update(meta)
@@ -69,9 +60,9 @@ public class PlainRowsEnvelopeConverter<T>(
     override fun readRows(envelope: Envelope): Rows<T> {
         require(envelope.dataType == envelopeType) { "Envelope data type should be $envelopeType" }
 
-        val header: TableHeader<T> = envelope.meta.getIndexedList("@header.column".parseAsName()).map { item ->
-            SimpleColumnHeader(item["name"].string ?: "default", type, item["meta"] ?: Meta.EMPTY)
-        }
+        val header: TableHeader<T> = envelope.meta["header"]?.let { TableHeaderMetaConverter.readOrNull(it, type) }
+            ?: error("No header in envelope")
+
         val bais = ByteArrayInputStream(envelope.data?.toByteArray() ?: error("No data in envelope"))
         val dao = Json.decodeFromStream<List<Map<String, Meta>>>(bais)
         val rows = dao.map { m ->

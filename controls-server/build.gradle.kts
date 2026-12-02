@@ -13,9 +13,12 @@ description = """
 
 kscience {
     jvm()
+    useSerialization()
     dependencies {
         implementation(projects.controlsCore)
-        implementation(projects.controlsPortsKtor)
+//        implementation(projects.controlsPortsKtor)
+        implementation(projects.controlsStorage)
+        implementation(projects.controlsMagix)
         implementation(projects.magix.magixServer)
         implementation(project.dependencies.platform(libs.ktor.bom))
         implementation("io.ktor:ktor-server-core")

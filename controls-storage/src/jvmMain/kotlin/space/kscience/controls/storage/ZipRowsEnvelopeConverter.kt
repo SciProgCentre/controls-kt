@@ -38,9 +38,9 @@ public class ZipRowsEnvelopeConverter<T>(
     override val envelopeType: String get() = ENVELOPE_TYPE
 
     override fun writeRows(rows: Rows<T>, meta: Meta): Envelope {
-        val headerMeta = rows.headers.toMeta()
-        val meta = Meta {
-            "@header" put headerMeta
+        val headerMeta = TableHeaderMetaConverter.convert(rows.headers)
+        val envelopeMeta = Meta {
+            "header" put headerMeta
             Envelope.ENVELOPE_DESCRIPTION_KEY put """A Json array of objects representing rows, compressed with ZIP/DEFLATE."""
             Envelope.ENVELOPE_DATA_TYPE_KEY put envelopeType
             update(meta)
@@ -56,15 +56,15 @@ public class ZipRowsEnvelopeConverter<T>(
         val zipOutputStream = DeflaterOutputStream(baos)
         Json.encodeToStream(rowsPrepared, zipOutputStream)
         zipOutputStream.finish()
-        return Envelope(meta, baos.toByteArray().asBinary())
+        return Envelope(envelopeMeta, baos.toByteArray().asBinary())
     }
 
     override fun readRows(envelope: Envelope): Rows<T> {
         require(envelope.dataType == envelopeType) { "Envelope data type should be $envelopeType" }
 
-        val header: TableHeader<T> = envelope.meta.getIndexedList("@header.column".parseAsName()).map { item ->
-            SimpleColumnHeader(item["name"].string ?: "default", type, item["meta"] ?: Meta.EMPTY)
-        }
+        val header: TableHeader<T> = envelope.meta["header"]?.let { TableHeaderMetaConverter.readOrNull(it, type) }
+            ?: error("No header in envelope")
+
         val bais = ByteArrayInputStream(envelope.data?.toByteArray() ?: error("No data in envelope"))
         val zipInputStream = InflaterInputStream(bais)
         val dao = Json.decodeFromStream<List<Map<String, Meta>>>(zipInputStream)

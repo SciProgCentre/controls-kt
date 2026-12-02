@@ -1,26 +1,40 @@
 package space.kscience.controls.tagtable
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.map
-import space.kscience.controls.api.DeviceMessageSource
-import space.kscience.controls.api.PropertyChangedMessage
-import space.kscience.controls.api.PropertyDescriptor
-import space.kscience.controls.api.WithLifeCycle
+import kotlinx.coroutines.flow.*
+import space.kscience.controls.api.*
 import space.kscience.controls.constructor.DeviceConstructor
 import space.kscience.controls.constructor.ValueState
-import space.kscience.controls.constructor.ValueStateFactory
 import space.kscience.controls.tagtable.timeseries.TimeSeriesRows
 import space.kscience.controls.time.ValueWithTime
 import space.kscience.dataforge.context.Context
-import space.kscience.dataforge.context.ContextAware
+import space.kscience.dataforge.context.request
 import space.kscience.dataforge.meta.*
 import space.kscience.dataforge.meta.descriptors.MetaDescriptor
 import space.kscience.tables.ColumnHeader
-import kotlin.time.Clock
 import kotlin.time.Duration
+
+@JvmInline
+public value class TagState(public val value: Meta) {
+
+    public val quality: String? get() = value[TagState.quality]
+
+    public companion object : MetaSpec() {
+
+        public val quality: MetaRef<String> by string()
+
+        public val EMPTY: TagState = TagState(Meta.EMPTY)
+
+        public const val TAG_QUALITY_SUFFIX: String = ".@quality"
+
+        public const val GOOD_QUALITY: String = "GOOD"
+
+        public const val BAD_QUALITY: String = "BAD"
+
+        public const val READ_FAILED_QUALITY: String = "READ_FAILED"
+
+        public const val NOT_CONNECTED_QUALITY: String = "NOT_CONNECTED"
+    }
+}
 
 /**
  * Represents a table of tags that provides a mechanism to interact with
@@ -34,94 +48,84 @@ import kotlin.time.Duration
  * - `DeviceMessageSource`: Allows access to device messages via a shared flow.
  * - `ValueStateFactory`: Enables the creation and management of observable value states.
  */
-public interface TagTable : ContextAware, ValueStateFactory, WithLifeCycle, DeviceMessageSource , CoroutineScope {
+public interface TagTable : CachingDevice {
     /**
      * Read a value of a single column in the table
      */
-    public suspend fun read(tag: String): Meta
+    public suspend fun readTag(tag: String): Meta
+
+    /**
+     * Read the current cached sample with time. Unknown sample time is represented by [Instant.DISTANT_PAST].
+     */
+    public fun readTagWithTime(tag: String): ValueWithTime<Meta>
+
+    /**
+     * Read a state of a tag single column in the table
+     */
+    public suspend fun readTagQuality(tag: String): TagState
 
     /**
      * Read current values of all tags
      */
-    public fun readAll(): Map<String, Meta>
+    public fun readAllValues(): Map<String, Meta>
 
     /**
      * Starts generating a flow of rows for the current data platform with a specified interval.
      *
      * @param interval the interval between row generation.
+     * @param withTagQuality whether to include tag state in the rows and headers.
+     * Quality column names append [TagState.TAG_QUALITY_SUFFIX] to the tag name.
+     * @param includeOldValues if false values older than previous read time are not written
      */
-    public fun readTimeSeries(interval: Duration): TimeSeriesRows<Meta>
+    public fun readTimeSeries(
+        interval: Duration,
+        withTagQuality: Boolean = false,
+        includeOldValues: Boolean = true
+    ): TimeSeriesRows<Meta>
 
     /**
      * Create or get cached [ValueState] for a property of a [TagTable]. Only one [ValueState] with a given tag exists for the table
      */
-    public fun valueState(tag: String): ValueState<Meta>
+    public fun subscribe(tag: String): ValueState<Meta>
 
     /**
      * List all available tags and their descriptors
      */
     public val tags: Map<String, MetaDescriptor>
 
-    public val clock: Clock
+    /**
+     * Tag table messages. Shared so that a subscriber can be attached atomically with reading the current value.
+     */
+    override val messageFlow: SharedFlow<DeviceMessage>
 
+    public companion object : DeviceFactory {
 
-    public object ValueFactorySpec : MetaSpec() {
-        public val tag: MetaRef<String> by string()
-    }
+        override fun buildDevice(
+            context: Context,
+            attributes: Meta
+        ): TagTable {
+            val configuration = MetaConverter.serializable<TagTableConfiguration>().read(attributes)
 
+            return context.request(TagTablePlugin).install(configuration)
+        }
 
-    override fun build(context: Context, meta: Meta): ValueState<Meta> {
-        val tag = meta[ValueFactorySpec.tag] ?: error("No tag specified")
-        return valueState(tag)
-    }
-
-    override val descriptor: MetaDescriptor get() = ValueFactorySpec.descriptor
-
-    public companion object {
 
         public val timeColumnHeader: ColumnHeader<Meta> = ColumnHeader<Meta>("@time") {
             title = "Time"
         }
 
-        /**
-         * A name for a property that represents a row of the table.
-         */
-        public const val ROW_PROPERTY_NAME: String = "@row"
-
         public const val TAG_TABLE_FACTORY_TYPE: String = "tagTable"
     }
 }
 
-
-
 /**
- * A value state that reads the value of a tag from a [TagTable].
+ * Read all values with tag states from a [TagTable].
  */
-public class TagTableValueState(private val tagTable: TagTable, private val tag: String) : ValueState<Meta> {
-    override val valueWithTime: ValueWithTime<Meta>
-        get() = ValueWithTime(tagTable.readAll().get(tag) ?: Meta.EMPTY, tagTable.clock.now())
-
-    override fun subscribeWithTime(): Flow<ValueWithTime<Meta>> =
-        tagTable.messageFlow.filterIsInstance<PropertyChangedMessage>().filter { it.property == tag }.map {
-            ValueWithTime(tagTable.readAll()[tag] ?: Meta.EMPTY, it.time)
-        }
-
-    override fun toString(): String = "ValueState.tagTable(tag=$tag)"
+public suspend fun TagTable.readAllValuesWithTagState(): Map<String, Meta> {
+    val allValues = readAllValues()
+    val tagStates = allValues.keys.associate { tag -> (tag + TagState.TAG_QUALITY_SUFFIX) to readTagQuality(tag).value }
+    return allValues + tagStates
 }
-
-
-///**
-// * Builds a device group using the provided constructor device scheme.
-// *
-// * @param scheme The construction scheme that defines the configuration and structure of the device group.
-// * @return A new instance of DeviceGroup created based on the provided scheme and associated state factories.
-// */
-//public fun TagDataTable.buildDeviceGroup(
-//    scheme: DeviceConfiguration
-//): DeviceConstructor {
-//    val valueStateFactories = ValueState.defaultValueStateFactories + (TagDataTable.PLATFORM_VALUE_FACTORY_TYPE to this)
-//    return context.request(Construc)buildDeviceGroupByScheme(scheme, valueStateFactories)
-//}
 
 
 /**
@@ -135,5 +139,5 @@ public fun DeviceConstructor.tagTableProperty(
 ): ValueState<Meta> = registerProperty(
     converter = MetaConverter.meta,
     descriptor = PropertyDescriptor(propertyName, description),
-    state = platform.valueState(dataPlatformTag)
+    state = platform.subscribe(dataPlatformTag)
 )

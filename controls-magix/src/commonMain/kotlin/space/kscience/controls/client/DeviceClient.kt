@@ -1,10 +1,7 @@
 package space.kscience.controls.client
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import space.kscience.controls.api.*
@@ -12,8 +9,11 @@ import space.kscience.controls.manager.DeviceManager
 import space.kscience.controls.spec.DevicePropertySpec
 import space.kscience.controls.spec.InternalDeviceAPI
 import space.kscience.controls.spec.name
+import space.kscience.controls.time.ValueWithTime
 import space.kscience.controls.time.clock
 import space.kscience.dataforge.context.Context
+import space.kscience.dataforge.context.error
+import space.kscience.dataforge.context.logger
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.misc.DFExperimental
 import space.kscience.dataforge.names.Name
@@ -29,6 +29,7 @@ private fun stringUID() = Uuid.random().toHexString()
 
 /**
  * A remote-accessible device that relies on connection via Magix
+ * Messages from this device use [Name.EMPTY] as their source.
  */
 public class DeviceClient internal constructor(
     override val context: Context,
@@ -46,27 +47,32 @@ public class DeviceClient internal constructor(
     override var propertyDescriptors: Collection<PropertyDescriptor> = propertyDescriptors
         internal set
 
-    override val coroutineContext: CoroutineContext = context.coroutineContext + Job(context.coroutineContext[Job])
+    override val coroutineContext: CoroutineContext = context.coroutineContext +
+            SupervisorJob(context.coroutineContext[Job]) +
+            CoroutineExceptionHandler { _, throwable ->
+                context.logger.error(throwable) { "Error in device client" }
+            }
 
     private val mutex = Mutex()
 
     private val propertyCache = HashMap<String, Meta>()
 
-    private val flowInternal = incomingFlow.filter {
-        it.sourceDevice == deviceName
-    }.onEach { message ->
-        when (message) {
-            is PropertyChangedMessage -> mutex.withLock {
-                propertyCache[message.property] = message.value
-            }
+    //ignore
+    override val messageFlow: Flow<DeviceMessage>
+        field = incomingFlow.filter {
+            it.sourceDevice == deviceName
+        }.map { message ->
+            when (message) {
+                is PropertyChangedMessage -> mutex.withLock {
+                    propertyCache[message.property] = message.value
+                }
 
-            else -> {
-                //ignore
-            }
-        }
-    }.shareIn(this, started = SharingStarted.Eagerly)
+                else -> {
 
-    override val messageFlow: Flow<DeviceMessage> get() = flowInternal
+                }
+            }
+            if (deviceName.isEmpty()) message else message.changeSource { Name.EMPTY }
+        }.shareIn(this, started = SharingStarted.Eagerly)
 
 
     override suspend fun readProperty(propertyName: String): Meta {
@@ -80,13 +86,10 @@ public class DeviceClient internal constructor(
 
     override fun getCachedProperty(propertyName: String): Meta? = propertyCache[propertyName]
 
-    @InternalDeviceAPI
-    override fun setCachedProperty(propertyName: String, value: Meta?) {
-        if (value == null) {
-            propertyCache.remove(propertyName)
-        } else {
-            propertyCache[propertyName] = value
-        }
+    override fun subscribeToProperty(propertyName: String): Flow<ValueWithTime<Meta>>  = messageFlow.filterIsInstance<PropertyChangedMessage>().filter {
+        it.property == propertyName && it.sourceDevice == deviceName
+    }.map {
+        ValueWithTime(it.value, it.time)
     }
 
     override suspend fun invalidate(propertyName: String) {
@@ -190,7 +193,7 @@ public suspend fun MagixEndpoint.remoteDevice(
 /**
  * Create a dynamic [DeviceTree] from incoming messages
  */
-public suspend fun MagixEndpoint.remoteDeviceHub(
+public suspend fun MagixEndpoint.remoteDeviceTree(
     context: Context,
     thisEndpoint: String,
     deviceEndpoint: String,
@@ -200,6 +203,7 @@ public suspend fun MagixEndpoint.remoteDeviceHub(
     val subscription = subscribe(DeviceManager.magixFormat, originFilter = listOf(deviceEndpoint))
         .map { it.second }
         .shareIn(context, SharingStarted.Eagerly)
+
     subscription.filterIsInstance<DescriptionMessage>().onEach { descriptionMessage ->
         devices.getOrPut(descriptionMessage.sourceDevice) {
             DeviceClient(
@@ -239,6 +243,8 @@ public suspend fun MagixEndpoint.remoteDeviceHub(
                 .associate { (name, tree) ->
                     name.toString() to DeviceTree(tree)
                 }
+
+        override val treeMessageFlow = subscription.filterIsInstance<DeviceTreeMessage>()
     }
 }
 

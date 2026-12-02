@@ -7,11 +7,19 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UByte
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UInteger
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.ULong
 import org.eclipse.milo.opcua.stack.core.types.builtin.unsigned.UShort
+import space.kscience.controls.api.PropertyChangedMessage
 import space.kscience.controls.toMeta
 import space.kscience.dataforge.meta.*
+import space.kscience.dataforge.names.NameToken
 import java.time.Instant
 import java.util.*
+import kotlin.time.toJavaInstant
 import kotlin.time.toKotlinInstant
+
+internal fun PropertyChangedMessage.toOpc(): DataValue {
+    val sourceTime = if (time == kotlin.time.Instant.DISTANT_PAST) null else DateTime(time.toJavaInstant())
+    return value.toOpc(sourceTime = sourceTime)
+}
 
 /**
  * Convert Meta to OPC data value using
@@ -21,7 +29,7 @@ internal fun Meta.toOpc(
     sourceTime: DateTime? = null,
     serverTime: DateTime? = null
 ): DataValue {
-    val variant: Variant = if (isLeaf) {
+    val variant: Variant = if (items.keys.all { it == NameToken("@opc") }) {
         when (value?.type) {
             null, ValueType.NULL -> Variant.NULL_VALUE
             ValueType.NUMBER -> Variant(value!!.number)
@@ -70,14 +78,12 @@ public fun Meta.Companion.fromOpc(value: Any?): Meta = when (value) {
     is DataValue -> Meta {
         val variant= fromOpc(value.value)
         update(variant)// need SerializationContext to do that properly
-        //TODO remove after DF 0.7.2
-        this.value =  variant.value
-        "@opc" put {
-            value.statusCode.value.let { "status" put Meta(it.asValue()) }
-            value.sourceTime?.javaInstant?.let { "sourceTime" put it.toKotlinInstant().toMeta() }
-            value.sourcePicoseconds?.let { "sourcePicoseconds" put Meta(it.asValue()) }
-            value.serverTime?.javaInstant?.let { "serverTime" put it.toKotlinInstant().toMeta() }
-            value.serverPicoseconds?.let { "serverPicoseconds" put Meta(it.asValue()) }
+        Opc.opcAuxiliaryKey put {
+            value.statusCode.value.let { Opc.opcStatusKey put Meta(it.asValue()) }
+            value.sourceTime?.javaInstant?.let { Opc.opcSourceTimeKey put it.toKotlinInstant().toMeta() }
+            value.sourcePicoseconds?.let { Opc.opcSourcePicosecondsKey put Meta(it.asValue()) }
+            value.serverTime?.javaInstant?.let { Opc.opcServerTimeKey put it.toKotlinInstant().toMeta() }
+            value.serverPicoseconds?.let { Opc.opcServerPicosecondsKey put Meta(it.asValue()) }
         }
     }
     is ByteString -> Meta(value.bytesOrEmpty().asValue())

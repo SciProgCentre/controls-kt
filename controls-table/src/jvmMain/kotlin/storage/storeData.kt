@@ -1,8 +1,10 @@
 package space.kscience.controls.tagtable.storage
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
@@ -76,6 +78,8 @@ public sealed interface DataPlatformFileSplit {
  *
  * @param directory the filesystem path where the data file will be written.
  * @param readInterval the interval at which data will be collected from the data platform.
+ * @param withTagState include tag state/quality columns
+ * @param includeOldValues include values read in the previous read cycle in the envelope
  * @param maxRowsPerEnvelope the maximum number of rows to include in each data envelope. Default is 10,000.
  * @param maxDuration the maximum time duration for which data is collected into a single envelope. Default is 3 hours.
  * @param maxPause the maximum pause duration between data collection intervals. If null, no pause is enforced.
@@ -89,6 +93,8 @@ public sealed interface DataPlatformFileSplit {
 public fun TagTable.storeData(
     directory: Path,
     readInterval: Duration,
+    withTagState: Boolean = false,
+    includeOldValues: Boolean = true,
     maxRowsPerEnvelope: Int = 10000,
     maxDuration: Duration = 3.hours,
     maxPause: Duration? = null,
@@ -100,13 +106,17 @@ public fun TagTable.storeData(
 ): Job = flowBinaryData(
     readInterval = readInterval,
     converter = rowsConverter,
+    withTagState = withTagState,
+    includeOldValues = includeOldValues,
     maxRows = maxRowsPerEnvelope,
     maxDuration = maxDuration,
     maxPause = maxPause,
     compression = compression,
 ).onEach { envelope ->
-    val time = envelope.meta["@envelope.time"]?.instant ?: clock.now()
-    val relativePath = strategy.resolveDirectory(envelope, time)
-    val fileName = "data_${clock.now().toString().replace(":", "-")}"
-    operations.writeEnvelope(fileName, directory.resolve(relativePath), envelope)
+    withContext(Dispatchers.IO) {
+        val time = envelope.meta["@envelope.time"]?.instant ?: clock.now()
+        val relativePath = strategy.resolveDirectory(envelope, time)
+        val fileName = "data_${clock.now().toString().replace(":", "-")}"
+        operations.writeEnvelope(fileName, directory.resolve(relativePath), envelope)
+    }
 }.launchIn(this)

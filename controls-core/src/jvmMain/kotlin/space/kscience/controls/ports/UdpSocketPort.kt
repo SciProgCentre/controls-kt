@@ -11,16 +11,17 @@ import kotlin.coroutines.CoroutineContext
 /**
  * A port based on [DatagramSocket] for cases, where [ChannelPort] does not work for some reason
  */
+@Deprecated("Use DatagramChannelPort")
 public class UdpSocketPort(
     override val context: Context,
-    meta: Meta,
+    attributes: Meta,
     private val socket: DatagramSocket,
     coroutineContext: CoroutineContext = context.coroutineContext,
-) : AbstractAsynchronousPort(context, meta, coroutineContext) {
+) : AbstractAsynchronousPort(context, attributes, coroutineContext) {
 
     private var listenerJob: Job? = null
 
-    override fun onOpen() {
+    override suspend fun onOpen() {
         listenerJob = context.launch(Dispatchers.IO) {
             while (isActive) {
                 val buf = ByteArray(socket.receiveBufferSize)

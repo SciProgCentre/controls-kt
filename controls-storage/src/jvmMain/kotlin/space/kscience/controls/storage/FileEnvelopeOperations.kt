@@ -8,6 +8,8 @@ import space.kscience.dataforge.misc.DFExperimental
 import space.kscience.dataforge.names.*
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 import kotlin.io.path.*
 
 //TODO move to DataForge
@@ -82,9 +84,17 @@ public class SingleFileEnvelopeOperations(
         envelope: Envelope
     ) {
         directory.createDirectories()
-        val fileName = directory.resolve("$fileName.$FILE_EXTENSION")
+        val file = directory.resolve("$fileName.$FILE_EXTENSION")
+        val tmpFile = directory.resolve("$fileName.tmp")
 
-        ioPlugin.writeEnvelopeFile(fileName, envelope, envelopeFormat)
+        ioPlugin.writeEnvelopeFile(tmpFile, envelope, envelopeFormat)
+        // perform atomic move to avoid reading incomplete file with monitor
+        Files.move(
+            tmpFile,
+            file,
+            StandardCopyOption.ATOMIC_MOVE,
+            StandardCopyOption.REPLACE_EXISTING,
+        )
     }
 
     override fun envelopeFilesSequence(root: Path): Sequence<Pair<Name, Path>> = sequence {
@@ -138,9 +148,20 @@ public class NativeFileEnvelopeOperations(
             }
         }
 
+        // the metadata is the envelope anchor, so it gets its final name only when complete
         val metaFile = directory.resolve("$fileName$metaExtension")
-        metaFile.write {
-            metaFormatFactory.writeMeta(this, envelope.meta)
+        // the temporary name does not grow with the envelope name, so it fits wherever the metadata name fits
+        val temporaryFile = directory.resolve("${UUID.randomUUID()}.tmp")
+        var created = false
+        try {
+            // write refuses existing files, so a name used by another envelope is never overwritten
+            temporaryFile.write {
+                created = true
+                metaFormatFactory.writeMeta(this, envelope.meta)
+            }
+            temporaryFile.moveTo(metaFile)
+        } finally {
+            if (created) temporaryFile.deleteIfExists()
         }
     }
 

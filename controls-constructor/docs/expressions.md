@@ -4,17 +4,18 @@ Property expressions in `controls-constructor` provide a way to define computed 
 
 ## StateExpression
 
-The core of the system is the `StateExpression` interface, which represents a node in the expression tree. It can be one of the following:
+The core of the system is the `ValueStateExpression` interface, which represents a node in the expression tree. It can be one of the following:
 
 ### Constants
 Represent fixed values.
 - `Constant("pi")`: The value of $\pi$ (approx. 3.14159).
 - `Constant("e")`: The base of natural logarithms $e$ (approx. 2.71828).
+- Any other name is resolved from the `value` key of its `parameters`, e.g. a constant named `gravity` with parameters `{ "value": 9.81 }` evaluates to `9.81`.
 
 ### Device Properties
 Link to an existing property of a device in the `DeviceHub`.
 - `Property(deviceName, propertyName, path, parameters)`: 
-  - `deviceName`: The name of the device (as `Name`).
+  - `childDeviceName`: The name of the device (as `Name`).
   - `propertyName`: The name of the property on that device.
   - `path`: (Optional) If the property is a `Meta` object, this specifies the path to the numeric value within it.
 
@@ -33,14 +34,16 @@ Apply a function to two arguments.
 - `+`, `plus`: Addition.
 - `-`, `minus`: Subtraction.
 - `*`, `times`, `multiply`: Multiplication.
+- `/`, `div`, `divide`: Division.
 
 ### Nary Operations
 Apply a function to multiple arguments.
 - `sum`: Sum of all provided arguments.
+- `mean`, `average`: Mean of the provided arguments; null when no argument has a value.
 
 ## Using Expressions in DeviceConstructor
 
-To use a `StateExpression` in a `DeviceConstructor`, you can use the `expression` delegate. This registers a new property that is automatically computed based on the expression.
+To use a `ValueStateExpression` in a `DeviceConstructor`, you can use the `expression` delegate. This registers a new property that is automatically computed based on the expression.
 
 ```kotlin
 class MyDevice(context: Context) : DeviceConstructor(context) {

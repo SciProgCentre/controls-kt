@@ -4,7 +4,7 @@ enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 pluginManagement {
 
-    val toolsVersion: String by extra
+    val toolsVersion: String  = providers.gradleProperty("toolsVersion").get()
 
     repositories {
         mavenLocal()
@@ -27,11 +27,12 @@ plugins {
 
 dependencyResolutionManagement {
 
-    val toolsVersion: String by extra
+    val toolsVersion: String  = providers.gradleProperty("toolsVersion").get()
 
     repositories {
         mavenLocal()
         mavenCentral()
+        google()
         maven("https://repo.kotlin.link")
     }
 
@@ -70,10 +71,12 @@ include(
     ":controls-storage:controls-xodus",
     ":controls-storage:controls-exposed",
     ":controls-constructor",
+    ":controls-expressions",
     ":controls-visualisation-compose",
     ":controls-vision",
     ":controls-jupyter",
     ":controls-table",
+    ":controls-utilities",
     ":controls-models:controls-models-flow",
     ":controls-models:controls-models-mechanical",
     ":controls-plc-emulator",
@@ -92,7 +95,7 @@ include(
     ":demo:all-things",
     ":demo:many-devices",
     ":demo:magix-demo",
-    ":demo:car",
+//    ":demo:car",
     ":demo:motors",
     ":demo:echo",
     ":demo:mks-pdr900",

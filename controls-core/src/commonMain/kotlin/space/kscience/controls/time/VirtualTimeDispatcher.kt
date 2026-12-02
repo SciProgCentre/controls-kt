@@ -74,7 +74,7 @@ public class VirtualTimeDispatcher(
 
     /**
      * Registers a request for the scheduler at a virtual moment [timeDeltaMillis] milliseconds
-     * later via [VirtualTimeDispatcher.processEvent], which will be called with the provided [marker] object.
+     * later, which will be called with the provided [marker] object.
      *
      * Returns the handler which can be used to cancel the registration.
      */
@@ -216,7 +216,7 @@ public class VirtualTimeDispatcher(
         override fun read(): Long = currentTime
     }
 
-    /** Notifies the dispatcher that it should process a single event marked with [marker] happening at time [time]. */
+    /** Notifies the dispatcher that it should process a single event marked with [marker] happening at time [currentTime]. */
     private fun processEvent(marker: Any) {
         check(marker is Runnable)
         marker.run()

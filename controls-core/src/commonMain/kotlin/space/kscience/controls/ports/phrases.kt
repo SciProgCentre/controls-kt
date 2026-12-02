@@ -8,19 +8,20 @@ import kotlinx.io.Buffer
 import kotlinx.io.readByteArray
 
 /**
- * Transform byte fragments into complete phrases using given delimiter. Not thread safe.
+ * Splits this byte flow into messages ending with the specified delimiter.
  *
- * TODO add type wrapper for phrases
+ * Each emitted byte array contains all bytes read since the previous delimiter,
+ * including the delimiter bytes that completed the match. Bytes remaining after
+ * the last complete delimiter are discarded when the flow completes.
+ *
+ * @param delimiter Non-empty byte sequence used to detect message boundaries.
+ * @return A flow that emits byte arrays ending with the matched delimiter.
  */
 public fun Flow<ByteArray>.withDelimiter(delimiter: ByteArray): Flow<ByteArray> {
     require(delimiter.isNotEmpty()) { "Delimiter must not be empty" }
 
     val output = Buffer()
     var matcherPosition = 0
-
-    onCompletion {
-        output.close()
-    }
 
     return transform { chunk ->
         chunk.forEach { byte ->
@@ -39,6 +40,8 @@ public fun Flow<ByteArray>.withDelimiter(delimiter: ByteArray): Flow<ByteArray> 
                 matcherPosition = 0
             }
         }
+    }.onCompletion {
+        output.close()
     }
 }
 
@@ -47,10 +50,6 @@ private fun Flow<ByteArray>.withFixedMessageSize(messageSize: Int): Flow<ByteArr
 
     val output = Buffer()
 
-    onCompletion {
-        output.close()
-    }
-
     return transform { chunk ->
         val remaining: Int = (messageSize - output.size).toInt()
         if (chunk.size >= remaining) {
@@ -58,17 +57,27 @@ private fun Flow<ByteArray>.withFixedMessageSize(messageSize: Int): Flow<ByteArr
             emit(output.readByteArray())
             output.clear()
             //write the remaining chunk fragment
-            if(chunk.size> remaining) {
+            if (chunk.size > remaining) {
                 output.write(chunk, startIndex = remaining)
             }
         } else {
             output.write(chunk)
         }
+    }.onCompletion {
+        output.close()
     }
 }
 
 /**
- * Transform byte fragments into utf-8 phrases using utf-8 delimiter
+ * Splits this byte flow into string messages ending with the specified string delimiter.
+ *
+ * The delimiter is encoded to bytes and used to detect message boundaries. Each emitted
+ * string contains all decoded bytes read since the previous delimiter, including the
+ * delimiter that completed the match. Bytes remaining after the last complete delimiter
+ * are discarded when the flow completes.
+ *
+ * @param delimiter Non-empty string used to detect message boundaries.
+ * @return A flow that emits strings ending with the matched delimiter.
  */
 public fun Flow<ByteArray>.withStringDelimiter(delimiter: String): Flow<String> {
     return withDelimiter(delimiter.encodeToByteArray()).map { it.decodeToString() }
@@ -77,9 +86,11 @@ public fun Flow<ByteArray>.withStringDelimiter(delimiter: String): Flow<String> 
 /**
  * A flow of delimited phrases
  */
-public fun AsynchronousPort.delimitedIncoming(delimiter: ByteArray): Flow<ByteArray> = subscribe().withDelimiter(delimiter)
+public fun AsynchronousPort.delimitedIncoming(delimiter: ByteArray): Flow<ByteArray> =
+    subscribe().withDelimiter(delimiter)
 
 /**
  * A flow of delimited phrases with string content
  */
-public fun AsynchronousPort.stringsDelimitedIncoming(delimiter: String): Flow<String> = subscribe().withStringDelimiter(delimiter)
+public fun AsynchronousPort.stringsDelimitedIncoming(delimiter: String): Flow<String> =
+    subscribe().withStringDelimiter(delimiter)

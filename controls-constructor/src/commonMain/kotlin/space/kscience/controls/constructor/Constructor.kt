@@ -116,7 +116,7 @@ public val Constructor.states: Map<Name?, ValueState<Any?>>
     get() = constructorElements.filterIsInstance<StateConstructorElement<*>>().associate { it.name to it.state }
 
 /**
- * Register a [state] in this container. The state is not registered as a device property if [this] is a [DeviceConstructor]
+ * Register a [state] in this container. The state is **not** registered as a device property.
  */
 public fun <T, D : ValueState<T>> MutableConstructor.registerState(state: D, name: Name?): D {
     registerElement(StateConstructorElement(name, state))
@@ -127,7 +127,7 @@ public fun <T, D : ValueState<T>> MutableConstructor.registerState(state: D, nam
  * Create a register a [MutableValueState]
  */
 public fun <T> MutableConstructor.stateOf(initialValue: T, name: Name? = null): MutableValueState<T> = registerState(
-    state = MutableValueState(initialValue),
+    state = this@stateOf.VirtualValueState(initialValue),
     name = name
 )
 
@@ -199,7 +199,7 @@ public fun <T, R> MutableConstructor.flowState(
     name: Name? = null,
     transformation: suspend FlowCollector<R>.(T) -> Unit,
 ): ValueStateWithDependencies<R> {
-    val state = MutableValueState(initialValue, context.clock)
+    val state = VirtualValueState(initialValue, context.clock)
     origin.subscribe().transform(transformation).onEach { state.value = it }.launchIn(this)
     return registerState(state.withDependencies(setOf(origin)), name)
 }

@@ -1,6 +1,7 @@
 package space.kscience.controls.time
 
 import kotlinx.coroutines.*
+import kotlinx.datetime.TimeZone
 import space.kscience.controls.instant
 import space.kscience.dataforge.context.*
 import space.kscience.dataforge.meta.*
@@ -44,14 +45,14 @@ private class CompressedTimeDispatcher(
         parentDelay.invokeOnTimeout((timeMillis / compression).roundToLong(), block, context)
 }
 
-private class CompressedClock(
+internal class CompressedClock(
     val baseClock: Clock = Clock.System,
     val compression: Double,
     val start: Instant = baseClock.now(),
 ) : Clock {
     override fun now(): Instant {
         val elapsed = (baseClock.now() - start)
-        return start + elapsed / compression
+        return start + elapsed * compression
     }
 }
 
@@ -88,16 +89,16 @@ public sealed interface ClockMode {
  * repeatedly with a fixed delay between executions. The delay is compatible with the
  * managed time provided by the clock in `simulationDispatcher`.
  */
-public class ClockManager(meta: Meta) : AbstractPlugin(meta) {
+public class ClockManager(attributes: Meta) : AbstractPlugin(attributes) {
     override val tag: PluginTag get() = Companion.tag
 
 
     public val clockMode: ClockMode by lazy {
-        when (meta["clock.mode"].string) {
+        when (attributes["clock.mode"].string) {
             null, "system" -> ClockMode.System
             "virtual" -> ClockMode.Virtual(VirtualTimeDispatcher(context))
-            "compressed" -> ClockMode.Compressed(meta["clock.compression"].double ?: 1.0)
-            else -> error("Can't resolve clock for $meta")
+            "compressed" -> ClockMode.Compressed(attributes["clock.compression"].double ?: 1.0)
+            else -> error("Can't resolve clock for $attributes")
         }
     }
 
@@ -106,8 +107,12 @@ public class ClockManager(meta: Meta) : AbstractPlugin(meta) {
             ClockMode.System -> Clock.System
             is ClockMode.Custom -> mode.clock
             is ClockMode.Compressed -> CompressedClock(Clock.System, mode.compression)
-            is ClockMode.Virtual -> mode.scheduler.asClock(meta["clock.start"]?.instant ?: Clock.System.now())
+            is ClockMode.Virtual -> mode.scheduler.asClock(attributes["clock.start"]?.instant ?: Clock.System.now())
         }
+    }
+
+    public val timeZone: TimeZone by lazy {
+        attributes["clock.timeZone"].string?.let { TimeZone.of(it) } ?: TimeZone.currentSystemDefault()
     }
 
     /**
@@ -164,6 +169,8 @@ public val Context.clockManager: ClockManager get() = plugins[ClockManager] ?: C
 
 public val Context.clock: Clock get() = plugins[ClockManager]?.clock ?: Clock.System
 
+public val Context.timeZone: TimeZone get() = plugins[ClockManager]?.timeZone ?: TimeZone.currentSystemDefault()
+
 /**
  * A special device dispatcher that takes into account context time management options
  */
@@ -177,7 +184,7 @@ public fun ContextBuilder.withTimeCompression(compression: Double) {
     plugin(ClockManager) {
         "clock" put {
             "mode" put "compressed"
-            "compression" to compression
+            "compression" put compression
         }
     }
 }

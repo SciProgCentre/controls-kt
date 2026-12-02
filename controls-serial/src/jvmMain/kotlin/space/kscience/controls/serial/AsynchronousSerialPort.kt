@@ -12,6 +12,7 @@ import space.kscience.dataforge.context.Context
 import space.kscience.dataforge.context.Factory
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.int
+import space.kscience.dataforge.meta.put
 import space.kscience.dataforge.meta.string
 import kotlin.coroutines.CoroutineContext
 
@@ -20,10 +21,10 @@ import kotlin.coroutines.CoroutineContext
  */
 public class AsynchronousSerialPort(
     context: Context,
-    meta: Meta,
+    attributes: Meta,
     private val comPort: SerialPort,
     coroutineContext: CoroutineContext = context.coroutineContext,
-) : AbstractAsynchronousPort(context, meta, coroutineContext) {
+) : AbstractAsynchronousPort(context, attributes, coroutineContext) {
 
     override fun toString(): String = "port[${comPort.descriptivePortName}]"
 
@@ -51,7 +52,7 @@ public class AsynchronousSerialPort(
         }
     }
 
-    override fun onOpen() {
+    override suspend fun onOpen() {
         comPort.openPort()
         comPort.addDataListener(serialPortListener)
     }

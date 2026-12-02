@@ -1,7 +1,7 @@
 plugins {
     kotlin("jvm")
     alias(spclibs.plugins.compose.compiler)
-    alias(spclibs.plugins.compose.jb)
+    alias(libs.plugins.compose.jb)
 }
 
 
@@ -12,7 +12,9 @@ repositories {
 
 dependencies {
     implementation(projects.controlsTable)
+    implementation(projects.controlsUtilities)
     implementation(projects.controlsVisualisationCompose)
+    implementation(libs.tables.csv)
 
 //    implementation(libs.plotlykt.server)
 
@@ -24,10 +26,18 @@ dependencies {
 //    implementation("io.ktor:ktor-server-cio")
 
     implementation(spclibs.logback.classic)
+
+
+    implementation(spclibs.kotlinx.coroutines.debug)
+    testImplementation(kotlin("test"))
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 kotlin{
-    jvmToolchain(21)
+    jvmToolchain(25)
     compilerOptions {
         freeCompilerArgs.addAll("-Xjvm-default=all", "-Xopt-in=kotlin.RequiresOptIn")
     }

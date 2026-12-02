@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalAtomicApi::class, ExperimentalSerializationApi::class)
+@file:OptIn(ExperimentalSerializationApi::class)
 
 package space.kscience.controls.demo
 
@@ -16,21 +16,34 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import space.kscience.controls.api.Device
 import space.kscience.controls.api.onPropertyChange
-import space.kscience.controls.constructor.DeviceConfiguration
+import space.kscience.controls.constructor.ConstructorDeviceConfiguration
 import space.kscience.controls.constructor.install
 import space.kscience.controls.demo.visual.DeviceVisualisation
-import space.kscience.controls.manager.install
+import space.kscience.controls.expressions.ControlsExpressionPlugin
+import space.kscience.controls.manager.DeviceManager
+import space.kscience.controls.storage.*
+import space.kscience.controls.tagtable.OpcTagSourceConfig
+import space.kscience.controls.tagtable.PlcTagTable
 import space.kscience.controls.tagtable.TagTableConfiguration
-import space.kscience.controls.tagtable.TagTableDevice
 import space.kscience.controls.tagtable.TagTablePlugin
+import space.kscience.controls.tagtable.storage.TableStorageIndex
+import space.kscience.controls.tagtable.storage.asDeviceMessageStorage
+import space.kscience.controls.utilities.ControlsUtilitiesPlugin
 import space.kscience.dataforge.context.Context
 import space.kscience.dataforge.context.SlfLogManager
 import space.kscience.dataforge.context.request
 import space.kscience.dataforge.io.IOPlugin
 import space.kscience.dataforge.meta.Meta
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import space.kscience.dataforge.meta.get
+import space.kscience.dataforge.meta.string
+import space.kscience.dataforge.names.Name
+import space.kscience.dataforge.names.plus
+import kotlin.io.path.Path
+import kotlin.io.path.createDirectories
 import kotlin.io.path.inputStream
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 
 internal val json = Json { prettyPrint = true }
 
@@ -50,10 +63,12 @@ private fun Device.monitorDeviceChanges(): Job = launch {
 
     launch {
         while (isActive) {
-            delay(1.seconds)
+            measureTime {
+                delay(1.seconds)
+            }.let { println("Delay took ${it}") }
             mutex.withLock {
                 if (values.isNotEmpty()) {
-                    println("Changed in a last second: ${values.size}")
+                    println("[${Clock.System.now()}] Changed in a last second: ${values.size}")
                     values.clear()
                 }
             }
@@ -61,12 +76,58 @@ private fun Device.monitorDeviceChanges(): Job = launch {
     }
 }
 
+/**
+ * Build a combined messages storage for tag and auxiliary messages using the storage paths in a tag-table configuration.
+ */
+suspend fun Context.readMessages(
+    configuration: TagTableConfiguration,
+): DeviceMessageStorage {
+    val storage = request(ControlsStoragePlugin)
+
+    val storageConfiguration = configuration.storage ?: error("Tag table storage is not configured")
+    val messageStorageConfiguration = configuration.messageStorage ?: error("Message storage is not configured")
+    val operations = if (storageConfiguration.separateMeta) {
+        NativeFileEnvelopeOperations(storage.io)
+    } else {
+        SingleFileEnvelopeOperations(storage.io)
+    }
+    val tableDirectory = Path(storageConfiguration.path).createDirectories()
+    val messageDirectory = Path(messageStorageConfiguration.path).createDirectories()
+
+    // raw tag storage
+    val index = TableStorageIndex(storage, tableDirectory, operations = operations)
+    index.start()
+
+    // auxiliary message store
+    val messages = FileDeviceMessageStorage(
+        directory = messageDirectory,
+        maxMessagesPerFile = messageStorageConfiguration.maxMessagesPerFile,
+    )
+
+    return DeviceMessageStorage.merge(index.asDeviceMessageStorage(), messages)
+}
+
+/**
+ * Describe the persisted state columns for every configured source.
+ */
+private fun TagTableConfiguration.sourceStateExportColumns(): List<ExportColumn> = sources.flatMap { (source, config) ->
+    val device = Name.of(PlcTagTable.SOURCE_DEVICE_KEY, source)
+    buildList {
+        add(ExportColumn(device, "state", Name.of("lifeCycle")))
+        if (config is OpcTagSourceConfig) {
+            add(ExportColumn(device, "state", Name.of("sourceTimeOffset")))
+        }
+    }
+}
 
 // IMPORTANT: run in blocking mode
-fun main() {
-    val context = Context {
+suspend fun main() {
+    val context = Context("platform") {
+        plugin(DeviceManager)
         plugin(IOPlugin)
         plugin(TagTablePlugin)
+        plugin(ControlsExpressionPlugin)
+        plugin(ControlsUtilitiesPlugin)
         plugin(SlfLogManager)
     }
 
@@ -74,38 +135,67 @@ fun main() {
 
     val deviceManager = tagTablePlugin.deviceManager
 
+    val dataDirectory = Path("data").apply { createDirectories() }
 
     //setup data sources and data config
     val platformDataDirectory = deviceManager.setupPlatformTestStand(
+        dataDirectory = dataDirectory,
         numberOfOpcDevices = 6,
         numberOfModbusDevices = 4,
-        propertiesPerDevice = 30
+        propertiesPerDevice = 300
     )
 
     //read platform config
-    val configuration = platformDataDirectory.resolve("platform-config.json").inputStream().use {
+    val configuration: TagTableConfiguration = platformDataDirectory.resolve("platform-config.json").inputStream().use {
         json.decodeFromStream(TagTableConfiguration.serializer(), it)
     }
 
 
-    val platform = tagTablePlugin.install(configuration)
-
-    //setup platform device (optional)
-    val platformDevice = TagTableDevice(platform)
-    deviceManager.install("platform", platformDevice)
+    val exportStartTime = Clock.System.now()
+    val tagTable = tagTablePlugin.install(configuration)
 
     // monitor changes
-    platformDevice.monitorDeviceChanges()
-
+    tagTable.monitorDeviceChanges()
 
     //read device config
-    val deviceConfig = platformDataDirectory.resolve("device-config.json").inputStream().use {
-        json.decodeFromStream(DeviceConfiguration.serializer(), it)
-    }
+    val deviceConfig: ConstructorDeviceConfiguration = platformDataDirectory
+        .resolve("device-config.json")
+        .inputStream().use {
+            json.decodeFromStream(ConstructorDeviceConfiguration.serializer(), it)
+        }
+
     //setup devices from config
     val devices = deviceManager.install("devices", deviceConfig)
 
-//    val allDescriptors = platformDevice.propertyDescriptors
+    val columnTagMapping: Map<ExportColumn, ExportColumn> = buildMap {
+        fun processDevice(deviceCfg: ConstructorDeviceConfiguration, prefix: Name) {
+            deviceCfg.properties.forEach { (propertyName, propertyConfig) ->
+                val tag = propertyConfig.attributes["tag"].string ?: return@forEach
+                put(ExportColumn(prefix, propertyName), ExportColumn(Name.EMPTY, tag, exportColumnName = tag))
+            }
+            deviceCfg.devices.forEach { (deviceName, childDeviceCfg) ->
+                processDevice(childDeviceCfg, prefix + deviceName)
+            }
+        }
+        processDevice(deviceConfig, Name.EMPTY)
+    }
+
+    val storageConfig = platformDataDirectory.resolve("storage-config.json").inputStream().use {
+        json.decodeFromStream(Meta.serializer(), it)
+    }
+
+    //create a child context for storage with pre-defined storagemapping
+    val storageContext = context.buildContext("storage") {
+        plugin(ControlsStoragePlugin, storageConfig)
+    }
+
+    // message storage for tag table and its auxiliary messages
+    val tableMessageStorage = storageContext.readMessages(configuration)
+
+    val storagePlugin = storageContext.request(ControlsStoragePlugin)
+
+    storagePlugin.launchStorageJob(devices)
+
 
     //launch visualization app
     application {
@@ -114,7 +204,16 @@ fun main() {
             exitApplication()
         }, title = "Data Platform Demo") {
             MaterialTheme {
-                DeviceVisualisation(devices)
+                DeviceVisualisation(
+                    hub = devices,
+                    messageStorage = DeviceMessageStorage.merge(
+                        *storagePlugin.storageMapping.values.toTypedArray(),
+                        tableMessageStorage
+                    ),
+                    exportColumnMapping = columnTagMapping,
+                    sourceStateColumns = configuration.sourceStateExportColumns(),
+                    exportStartTime = exportStartTime,
+                )
             }
         }
     }
