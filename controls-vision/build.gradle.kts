@@ -21,6 +21,7 @@ kscience {
 
     jvmMain{
         api(libs.visionforge.server)
+        api(project.dependencies.platform(libs.ktor.bom))
         api("io.ktor:ktor-server-cio")
     }
 }
