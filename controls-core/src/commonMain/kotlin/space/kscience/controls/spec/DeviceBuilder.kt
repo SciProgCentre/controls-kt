@@ -71,7 +71,7 @@ public class DeviceBuilder : DeviceFactory {
         buildActions.add(executor)
     }
 
-    private var onStartFunction: suspend DeviceBase.() -> Unit = {}
+    private var onStartFunction: (suspend DeviceBase.() -> Unit)? = null
 
     /**
      * Set on start function for the device. Only one function can be set.
@@ -82,7 +82,7 @@ public class DeviceBuilder : DeviceFactory {
         onStartFunction = block
     }
 
-    private var onStopFunction: suspend DeviceBase.() -> Unit = {}
+    private var onStopFunction: (suspend DeviceBase.() -> Unit)? = null
 
     /**
      * Set on stop function for the device. Only one function can be set.
@@ -126,11 +126,11 @@ public class DeviceBuilder : DeviceFactory {
 
             override suspend fun onStart() {
                 super.onStart()
-                onStartFunction()
+                onStartFunction?.invoke(this)
             }
 
             override suspend fun onStop() {
-                onStopFunction()
+                onStopFunction?.invoke(this)
                 super.onStop()
             }
 
