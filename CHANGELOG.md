@@ -4,6 +4,9 @@
 
 ### Added
 
+- Update documentation on ports in `controls-core/docs/ports.md` to cover standard ports (ChannelPort, TcpPort, UdpPort, DatagramChannelPort) and delimiter/phrase processing tools.
+- Add tests for delimiter handling with asynchronous ports and UDP channel ports in `controls-core`.
+- Add tests for `ChannelPort` UDP communication and `DatagramChannelPort` subscription in `controls-core`.
 - Add documentation for `controls-server` HTTP and WebSocket endpoints in `controls-server/docs/endpoints.md`.
 - Add documentation on storage organization and strategies in the data platform demo (`demo/data-platform-demo/docs/storage-organization.md`).
 - Add documentation on `FileDeviceMessageStorage` in `controls-storage/docs/fileDeviceMessageStorage.md`.
@@ -49,6 +52,7 @@
 - `AlarmSetting` thresholds default to null; at least one threshold is still required.
 
 ### Deprecated
+- UdpSocketPort
 
 ### Removed
 

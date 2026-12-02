@@ -11,6 +11,7 @@ import kotlin.coroutines.CoroutineContext
 /**
  * A port based on [DatagramSocket] for cases, where [ChannelPort] does not work for some reason
  */
+@Deprecated("Use DatagramChannelPort")
 public class UdpSocketPort(
     override val context: Context,
     attributes: Meta,
