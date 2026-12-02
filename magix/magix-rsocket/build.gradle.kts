@@ -19,6 +19,7 @@ kscience {
     commonMain {
         api(projects.magix.magixApi)
         api(spclibs.kotlinx.io.core)
+        api(project.dependencies.platform(libs.ktor.bom))
         api("io.ktor:ktor-client-core")
         api(libs.rsocket.ktor.client)
     }

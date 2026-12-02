@@ -17,7 +17,7 @@ kscience {
         api(libs.lets.plot.kotlin.kernel)
         api(libs.lets.plot.common)
         api(libs.lets.plot.compose)
-        api("org.jetbrains.compose.foundation:foundation")
+        api(libs.compose.foundation)
         api("org.jetbrains.compose.material3:material3:1.9.0")
         api("org.jetbrains.compose.material:material-icons-extended:1.7.3")
         api("org.jetbrains.compose.components:components-splitpane:1.11.1")

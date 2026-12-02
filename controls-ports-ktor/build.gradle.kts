@@ -15,7 +15,7 @@ kscience {
 
     jvmMain {
         api(projects.controlsCore)
-        api(spclibs.ktor.network)
+        api(libs.ktor.network)
     }
 }
 

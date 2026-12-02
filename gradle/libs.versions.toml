@@ -53,7 +53,8 @@ rsocket-transport-ktor-tcp = { module = "io.rsocket.kotlin:rsocket-transport-kto
 jSerialComm = { module = "com.fazecast:jSerialComm", version.ref = "jSerialComm" }
 
 tornadofx = { module = "no.tornado:tornadofx", version.ref = "tornadofx" }
-ktor-bom = {group = "io.ktor", name = "ktor-bom", version.ref = "ktor" }
+ktor-bom = { group = "io.ktor", name = "ktor-bom", version.ref = "ktor" }
+ktor-network = { group = "io.ktor", name = "ktor-network", version.ref = "ktor" }
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "compose" }
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "compose" }
 compose-html-core = { module = "org.jetbrains.compose.html:html-core", version.ref = "compose" }
@@ -120,6 +121,6 @@ turbine = "app.cash.turbine:turbine:1.2.1"
 
 [plugins]
 
-compose-jb = {id = "org.jetbrains.compose", version.ref = "compose" }
+compose-jb = { id = "org.jetbrains.compose", version.ref = "compose" }
 versions = "com.github.ben-manes.versions:0.51.0"
 versions-update = "nl.littlerobots.version-catalog-update:0.8.4"
