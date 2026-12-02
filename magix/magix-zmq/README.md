@@ -6,7 +6,7 @@ ZMQ client endpoint for Magix
 
 ## Artifact:
 
-The Maven coordinates of this project are `space.kscience:magix-zmq:0.5.0-dev-6`.
+The Maven coordinates of this project are `space.kscience:magix-zmq:0.5.0-jdk-21`.
 
 **Gradle Kotlin DSL:**
 ```kotlin
@@ -16,6 +16,6 @@ repositories {
 }
 
 dependencies {
-    implementation("space.kscience:magix-zmq:0.5.0-dev-6")
+    implementation("space.kscience:magix-zmq:0.5.0-jdk-21")
 }
 ```

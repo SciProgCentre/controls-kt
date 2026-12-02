@@ -2,6 +2,7 @@ package space.kscience.controls.opcua.server
 
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.future.await
@@ -17,6 +18,7 @@ import org.eclipse.milo.opcua.stack.core.types.builtin.Variant
 import org.junit.jupiter.api.Test
 import space.kscience.controls.api.*
 import space.kscience.controls.spec.InternalDeviceAPI
+import space.kscience.controls.time.ValueWithTime
 import space.kscience.dataforge.context.Context
 import space.kscience.dataforge.meta.*
 import kotlin.test.assertEquals
@@ -107,14 +109,17 @@ class DeviceNameSpaceTest {
 
         override fun getCachedProperty(propertyName: String): Meta? = cachedValue
 
-        @InternalDeviceAPI
-        override fun setCachedProperty(propertyName: String, value: Meta?) {
-            cachedValue = value
+        override suspend fun invalidate(propertyName: String) {
+            cachedValue = null
+        }
+
+        override fun subscribeToProperty(propertyName: String): Flow<ValueWithTime<Meta>> {
+            TODO("Not yet implemented")
         }
 
         override suspend fun readProperty(propertyName: String): Meta = checkNotNull(cachedValue)
         override suspend fun writeProperty(propertyName: String, value: Meta): Unit = error("Read-only property")
-        override suspend fun execute(actionName: String, argument: Meta?): Meta? = error("No actions")
+        override suspend fun execute(actionName: String, argument: Meta?): Meta = error("No actions")
     }
 
     @Test

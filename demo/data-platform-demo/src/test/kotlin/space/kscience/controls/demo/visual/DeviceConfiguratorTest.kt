@@ -17,6 +17,7 @@ import space.kscience.controls.tagtable.TagTableConfiguration
 import space.kscience.controls.tagtable.opc
 import space.kscience.dataforge.context.Global
 import space.kscience.dataforge.meta.Meta
+import space.kscience.dataforge.meta.put
 import space.kscience.dataforge.names.Name
 import space.kscience.dataforge.names.parseAsName
 

@@ -8,6 +8,7 @@ import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaConverter
 import space.kscience.dataforge.meta.ValueType
 import space.kscience.dataforge.meta.descriptors.value
+import space.kscience.dataforge.meta.put
 import java.time.Instant
 import kotlin.math.cos
 import kotlin.math.sin
