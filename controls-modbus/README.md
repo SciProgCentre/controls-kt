@@ -18,7 +18,7 @@ Automatically checks consistency.
 
 ## Artifact:
 
-The Maven coordinates of this project are `space.kscience:controls-modbus:0.5.0-dev-7`.
+The Maven coordinates of this project are `space.kscience:controls-modbus:0.5.0`.
 
 **Gradle Kotlin DSL:**
 ```kotlin
@@ -28,7 +28,7 @@ repositories {
 }
 
 dependencies {
-    implementation("space.kscience:controls-modbus:0.5.0-dev-7")
+    implementation("space.kscience:controls-modbus:0.5.0")
 }
 ```
 

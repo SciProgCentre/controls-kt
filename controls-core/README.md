@@ -21,8 +21,8 @@ The code is Kotlin Multiplatform (JVM, JS, Native, Wasm JS) and depends on kotli
   - respondMessage: helper to respond to incoming DeviceMessage queries.
 - [Ports](./ports.md)
   - Asynchronous/Synchronous port abstractions to send and receive raw byte arrays.
-  - Common helpers to build framed protocols and I/O extensions.
-  - JVM implementations: ChannelPort, UdpSocketPort; Ktor and Serial implementations live in separate modules.
+  - Standard ports (ChannelPort, TcpPort, UdpPort, DatagramChannelPort) and dynamic loading via Ports plugin.
+  - Tools for phrase delimiting, framing, and I/O conversions.
 - Time utilities
   - [Clock Management](./clock.md): ClockManager for platform-independent time and simulations.
   - ValueWithTime and PropertyHistory to provide local device state history data.
@@ -45,7 +45,7 @@ The code is Kotlin Multiplatform (JVM, JS, Native, Wasm JS) and depends on kotli
 
 ## Artifact:
 
-The Maven coordinates of this project are `space.kscience:controls-core:0.5.0-jdk-21`.
+The Maven coordinates of this project are `space.kscience:controls-core:0.5.0`.
 
 **Gradle Kotlin DSL:**
 ```kotlin
@@ -55,7 +55,7 @@ repositories {
 }
 
 dependencies {
-    implementation("space.kscience:controls-core:0.5.0-jdk-21")
+    implementation("space.kscience:controls-core:0.5.0")
 }
 ```
 

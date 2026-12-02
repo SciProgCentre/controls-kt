@@ -4,6 +4,20 @@
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## 0.5.0 - 2026-12-02
+
+### Added
+
 - Update documentation on ports in `controls-core/docs/ports.md` to cover standard ports (ChannelPort, TcpPort, UdpPort, DatagramChannelPort) and delimiter/phrase processing tools.
 - Add tests for delimiter handling with asynchronous ports and UDP channel ports in `controls-core`.
 - Add tests for `ChannelPort` UDP communication and `DatagramChannelPort` subscription in `controls-core`.
@@ -52,15 +66,12 @@
 - `AlarmSetting` thresholds default to null; at least one threshold is still required.
 
 ### Deprecated
-- UdpSocketPort
 
-### Removed
+- UdpSocketPort
 
 ### Fixed
 
 - Fix write exception on logical properties and add unit tests for DeviceBuilder property accessibility (readable, writeable, and logical).
-- Watch storage subdirectories recursively, including newly created directories, and remove deleted subtree entries from the index.
-- Close Ktor TCP and UDP sockets and selector managers when ports stop or fail to open.
 - Watch storage subdirectories recursively, including newly created directories, and remove deleted subtree entries from the index.
 - Close Ktor TCP and UDP sockets and selector managers when ports stop or fail to open.
 - Add error handling for property subscription and async writing (quasi-synchronous access is handled by the caller)

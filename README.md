@@ -37,6 +37,11 @@ Example view of a demo:
 
 ![](docs/pictures/demo-view.png)
 
+## Compatibility
+
+* JDK 25 to build.
+* Different modules support different Kotlin Multiplatform targets. Core supports JVM, JS, WasmJS and native targets (linux, mingw, ios).
+
 ## Documentation
 
 * [Creating a device](docs/Device%20and%20DeviceSpec.md)
