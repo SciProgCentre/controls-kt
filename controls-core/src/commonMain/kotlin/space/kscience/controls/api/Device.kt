@@ -74,7 +74,7 @@ public interface Device : ContextAware, WithLifeCycle, CoroutineScope, DeviceMes
      * Does nothing if the device is started or is starting
      */
     override suspend fun start(): Unit {
-        logger.info { "Device $this is started" }
+
     }
 
     /**
@@ -87,7 +87,7 @@ public interface Device : ContextAware, WithLifeCycle, CoroutineScope, DeviceMes
      */
     override suspend fun stop() {
         coroutineContext[Job]?.cancel("The device is closed")
-        logger.info { "Device $this is stopped" }
+
     }
 
     public companion object {

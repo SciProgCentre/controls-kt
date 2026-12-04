@@ -55,6 +55,7 @@ public class DeviceManager : AbstractPlugin(), DeviceTree {
 
     public fun registerDeviceTree(deviceName: String, tree: DeviceTree) {
         children[deviceName] = tree
+        logger.info { "Device tree $deviceName registered" }
         context.launch {
             treeMessageFlow.emit(DeviceTreeChildDeviceChangedMessage(context.clock.now(), deviceName, Name.EMPTY))
         }
