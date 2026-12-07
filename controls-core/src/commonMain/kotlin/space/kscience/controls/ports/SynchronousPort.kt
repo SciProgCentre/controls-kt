@@ -19,12 +19,11 @@ import space.kscience.dataforge.context.ContextAware
 public interface SynchronousPort : ContextAware, WithLifeCycle {
 
     /**
-     * Send a single message and wait for the flow of response chunks.
-     * The consumer is responsible for calling a terminal operation on the flow.
+     * Send a single message and read response from [Source].
      */
     public suspend fun <R> respond(
         request: ByteArray,
-        transform: suspend Flow<ByteArray>.() -> R,
+        makeResponse: suspend Source.() -> R,
     ): R
 
     /**
@@ -35,30 +34,8 @@ public interface SynchronousPort : ContextAware, WithLifeCycle {
         responseSize: Int,
     ): ByteArray = respond(request) {
         val buffer = Buffer()
-        takeWhile {
-            buffer.size < responseSize
-        }.collect {
-            buffer.write(it)
-        }
-        buffer.readByteArray(responseSize)
-    }
-}
-
-/**
- * Read response to a given message using [Source] abstraction
- */
-public suspend fun <R> SynchronousPort.respondAsSource(
-    request: ByteArray,
-    transform: suspend Source.() -> R,
-): R = respond(request) {
-    //suspend until the response is fully read
-    coroutineScope {
-        val buffer = Buffer()
-        val collectJob = onEach { buffer.write(it) }.launchIn(this)
-        val res = transform(buffer)
-        //cancel collection when the result is achieved
-        collectJob.cancel()
-        res
+        val read = readAtMostTo(buffer, responseSize.toLong())
+        buffer.readByteArray(read.toInt())
     }
 }
 
@@ -81,10 +58,19 @@ private class SynchronousOverAsynchronousPort(
 
     override suspend fun <R> respond(
         request: ByteArray,
-        transform: suspend Flow<ByteArray>.() -> R,
+        makeResponse: suspend Source.() -> R,
     ): R = mutex.withLock {
         port.send(request)
-        transform(port.subscribe())
+        val buffer = Buffer()
+        return coroutineScope {
+            val buffer = Buffer()
+            val collectJob = port.subscribe().onEach { buffer.write(it) }.launchIn(this)
+            val res = makeResponse(buffer)
+            //cancel collection when the result is achieved
+            collectJob.cancel()
+            res
+        }
+
     }
 }
 
@@ -106,12 +92,15 @@ public suspend fun SynchronousPort.respondWithDelimiter(
     data: ByteArray,
     delimiter: ByteArray,
 ): ByteArray = respond(data) {
-    withDelimiter(delimiter).first()
+    readUntil(delimiter)
 }
 
+/**
+ * Send request and read incoming data blocks until the delimiter is encountered
+ */
 public suspend fun SynchronousPort.respondStringWithDelimiter(
     data: String,
     delimiter: String,
 ): String = respond(data.encodeToByteArray()) {
-    withStringDelimiter(delimiter).first()
+    readUntilStringDelimiter(delimiter)
 }

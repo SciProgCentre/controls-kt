@@ -4,13 +4,19 @@
 
 ### Added
 
+- Add synchronous and asynchronous serial communication tests using the virtual serial bridge in `controls-serial`.
+- Add tests for `TcpPort` construction, TCP communication, and connection lifecycle in `controls-core`.
+
 ### Changed
+- Synchronous port uses Source instead of flow of chunks
 
 ### Deprecated
 
 ### Removed
 
 ### Fixed
+
+- Handle cancellation-induced stream closure while shutting down the Linux virtual serial bridge.
 
 ### Security
 

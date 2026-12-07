@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.transform
 import kotlinx.io.Buffer
+import kotlinx.io.Source
 import kotlinx.io.readByteArray
 
 /**
@@ -45,6 +46,37 @@ public fun Flow<ByteArray>.withDelimiter(delimiter: ByteArray): Flow<ByteArray> 
     }
 }
 
+/**
+ * Reads bytes from this source until the specified delimiter sequence is encountered.
+ *
+ * The returned byte array contains all bytes read, including the delimiter bytes.
+ * The delimiter must not be empty.
+ *
+ * @param delimiter The byte sequence that marks the end of the data to read.
+ * @return The bytes read from this source up to and including the delimiter.
+ */
+public fun Source.readUntil(delimiter: ByteArray): ByteArray{
+    require(delimiter.isNotEmpty()) { "Delimiter must not be empty" }
+
+    val output = Buffer()
+    var matcherPosition = 0
+    while (true){
+        val byte = readByte()
+        output.writeByte(byte)
+        //matching current symbol in delimiter
+        if (byte == delimiter[matcherPosition]) {
+            matcherPosition++
+            if (matcherPosition == delimiter.size) {
+                //full match achieved, sending result
+                return output.readByteArray()
+            }
+        } else if (matcherPosition > 0) {
+            //Reset matcher since full match not achieved
+            matcherPosition = 0
+        }
+    }
+}
+
 private fun Flow<ByteArray>.withFixedMessageSize(messageSize: Int): Flow<ByteArray> {
     require(messageSize > 0) { "Message size should be positive" }
 
@@ -81,6 +113,10 @@ private fun Flow<ByteArray>.withFixedMessageSize(messageSize: Int): Flow<ByteArr
  */
 public fun Flow<ByteArray>.withStringDelimiter(delimiter: String): Flow<String> {
     return withDelimiter(delimiter.encodeToByteArray()).map { it.decodeToString() }
+}
+
+public fun Source.readUntilStringDelimiter(delimiter: String): String {
+    return readUntil(delimiter.encodeToByteArray()).decodeToString()
 }
 
 /**

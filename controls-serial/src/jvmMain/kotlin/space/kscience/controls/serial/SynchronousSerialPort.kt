@@ -1,12 +1,18 @@
 package space.kscience.controls.serial
 
 import com.fazecast.jSerialComm.SerialPort
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.io.Buffer
+import kotlinx.io.Source
 import space.kscience.controls.api.LifecycleState
 import space.kscience.controls.ports.SynchronousPort
 import space.kscience.dataforge.context.Context
@@ -17,6 +23,8 @@ import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.int
 import space.kscience.dataforge.meta.put
 import space.kscience.dataforge.meta.string
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A port based on JSerialComm
@@ -50,25 +58,39 @@ public class SynchronousSerialPort(
 
     override suspend fun <R> respond(
         request: ByteArray,
-        transform: suspend Flow<ByteArray>.() -> R,
+        makeResponse: suspend Source.() -> R
     ): R = mutex.withLock {
         comPort.flushIOBuffers()
         comPort.writeBytes(request, request.size)
-        flow<ByteArray> {
-            while (comPort.isOpen) {
-                try {
-                    val available = comPort.bytesAvailable()
-                    if (available > 0) {
-                        val buffer = ByteArray(available)
-                        comPort.readBytes(buffer, available)
-                        emit(buffer)
-                    } else if (available < 0) break
-                } catch (ex: Exception) {
-                    logger.error(ex) { "Channel read error" }
-                    delay(1000)
+        val buffer = Buffer()
+
+        val transferByteBuffer = ByteArray(8192)
+
+        withContext(Dispatchers.IO) {
+            launch {
+                while (comPort.isOpen) {
+                    try {
+                        val available = comPort.bytesAvailable()
+                        when {
+                            available > 0 -> {
+                                val read = comPort.readBytes(transferByteBuffer, available)
+                                buffer.write(transferByteBuffer, read)
+                            }
+
+                            available < 0 -> break
+                            else -> delay(2.milliseconds) // avoid busy loop
+                        }
+                    } catch (ex: Exception) {
+                        if (ex is CancellationException) {
+                            currentCoroutineContext().ensureActive()
+                        }
+                        logger.error(ex) { "Channel read error" }
+                        delay(1.seconds)
+                    }
                 }
             }
-        }.transform()
+            buffer.makeResponse()
+        }
     }
 
     override suspend fun respondFixedMessageSize(request: ByteArray, responseSize: Int): ByteArray = mutex.withLock {

@@ -22,7 +22,7 @@ import kotlin.test.assertFailsWith
 class KtorTcpTest {
 
     @Test
-    fun tcpEchoAndStopClosesSocket(): Unit = runBlocking {
+    fun tcpEchoAndStopClosesSocket(): Unit = runBlocking(Dispatchers.IO)  {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         var acceptedSocket: Socket? = null
         val echoJob = async(Dispatchers.IO) {
@@ -62,7 +62,7 @@ class KtorTcpTest {
     }
 
     @Test
-    fun remoteCloseStopsPort(): Unit = runBlocking {
+    fun remoteCloseStopsPort(): Unit = runBlocking(Dispatchers.IO) {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val acceptAndClose = async(Dispatchers.IO) { server.accept().close() }
         var port: KtorTcpPort? = null
@@ -82,7 +82,7 @@ class KtorTcpTest {
     }
 
     @Test
-    fun failedConnectLeavesPortStopped(): Unit = runBlocking {
+    fun failedConnectLeavesPortStopped(): Unit = runBlocking(Dispatchers.IO)  {
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         val portNumber = server.localPort
         server.close()
