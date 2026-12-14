@@ -4,6 +4,7 @@
 
 ### Added
 
+- Add context registry storage and `RegistryPlugin`.
 - Add synchronous and asynchronous serial communication tests using the virtual serial bridge in `controls-serial`.
 - Add tests for `TcpPort` construction, TCP communication, and connection lifecycle in `controls-core`.
 

@@ -19,6 +19,7 @@ The code is Kotlin Multiplatform (JVM, JS, Native, Wasm JS) and depends on kotli
 - [Manager](./deviceManager.md)
   - DeviceManager: DataForge DI integration and registry to build/find devices by names.
   - respondMessage: helper to respond to incoming DeviceMessage queries.
+  - [RegistryPlugin](./registry.md): context-level metadata registry storage with defaults, hierarchy inheritance, and protected keys.
 - [Ports](./ports.md)
   - Asynchronous/Synchronous port abstractions to send and receive raw byte arrays.
   - Standard ports (ChannelPort, TcpPort, UdpPort, DatagramChannelPort) and dynamic loading via Ports plugin.

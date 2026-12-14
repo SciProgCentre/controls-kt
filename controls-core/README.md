@@ -19,6 +19,7 @@ The code is Kotlin Multiplatform (JVM, JS, Native, Wasm JS) and depends on kotli
 - [Manager](./deviceManager.md)
   - DeviceManager: DataForge DI integration and registry to build/find devices by names.
   - respondMessage: helper to respond to incoming DeviceMessage queries.
+  - [RegistryPlugin](./registry.md): context-level metadata registry storage with defaults, hierarchy inheritance, and protected keys.
 - [Ports](./ports.md)
   - Asynchronous/Synchronous port abstractions to send and receive raw byte arrays.
   - Standard ports (ChannelPort, TcpPort, UdpPort, DatagramChannelPort) and dynamic loading via Ports plugin.
@@ -41,11 +42,12 @@ The code is Kotlin Multiplatform (JVM, JS, Native, Wasm JS) and depends on kotli
  - [deviceManager](src/commonMain/kotlin/space/kscience/controls/manager) : DataForge DI integration for devices. Includes device builders.
  - [ports](src/commonMain/kotlin/space/kscience/controls/ports) : Working with asynchronous data sending and receiving raw byte arrays
  - [clock](src/commonMain/kotlin/space/kscience/controls/time) : Clock management and time manipulation (virtual and compressed time)
+ - [registry](src/commonMain/kotlin/space/kscience/controls/manager/RegistryPlugin.kt) : Local context-bound key-value registry
 
 
 ## Artifact:
 
-The Maven coordinates of this project are `space.kscience:controls-core:0.5.0`.
+The Maven coordinates of this project are `space.kscience:controls-core:0.6.0-dev`.
 
 **Gradle Kotlin DSL:**
 ```kotlin
@@ -55,7 +57,7 @@ repositories {
 }
 
 dependencies {
-    implementation("space.kscience:controls-core:0.5.0")
+    implementation("space.kscience:controls-core:0.6.0-dev")
 }
 ```
 

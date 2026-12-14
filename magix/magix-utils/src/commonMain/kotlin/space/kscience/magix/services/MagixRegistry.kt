@@ -1,15 +1,19 @@
 package space.kscience.magix.services
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.launchIn
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onEach
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
+import space.kscience.dataforge.meta.Meta
 import space.kscience.magix.api.MagixEndpoint
 import space.kscience.magix.api.MagixFormat
 import space.kscience.magix.api.send
@@ -26,16 +30,16 @@ public interface MagixRegistry {
      *
      * Throw exception access is denied, or request failed.
      */
-    public suspend fun get(propertyName: String): JsonElement?
+    public suspend fun get(propertyName: String): Meta?
 }
 
 public interface MutableMagixRegistry {
-    public suspend fun set(propertyName: String, value: JsonElement?, user: JsonElement?)
+    public suspend fun set(propertyName: String, value: Meta?, user: JsonElement?)
 }
 
 @Serializable
 public sealed class MagixRegistryMessage {
-    public abstract val propertyName: String
+    public abstract val key: String
 
     public companion object {
         public val format: MagixFormat<MagixRegistryMessage> = MagixFormat(serializer(), setOf("magix.registry"))
@@ -45,20 +49,20 @@ public sealed class MagixRegistryMessage {
 @Serializable
 @SerialName("registry.request")
 public class MagixRegistryRequestMessage(
-    override val propertyName: String,
+    override val key: String,
 ) : MagixRegistryMessage()
 
 @Serializable
 @SerialName("registry.value")
 public class MagixRegistryValueMessage(
-    override val propertyName: String,
-    public val value: JsonElement?,
+    override val key: String,
+    public val value: Meta?,
 ) : MagixRegistryMessage()
 
 @Serializable
 @SerialName("registry.error")
 public class MagixRegistryErrorMessage(
-    override val propertyName: String,
+    override val key: String,
     public val errorType: String?,
     public val errorMessage: String? = null,
 ) : MagixRegistryMessage()
@@ -66,8 +70,8 @@ public class MagixRegistryErrorMessage(
 @Serializable
 @SerialName("registry.modify")
 public class MagixRegistryModifyMessage(
-    override val propertyName: String,
-    public val value: JsonElement,
+    override val key: String,
+    public val value: Meta,
 ) : MagixRegistryMessage()
 
 /**
@@ -79,38 +83,45 @@ public fun CoroutineScope.launchMagixRegistry(
     registry: MagixRegistry,
     originFilter: Collection<String>? = null,
     targetFilter: Collection<String>? = null,
-): Job = endpoint.subscribe(MagixRegistryMessage.format, originFilter, targetFilter)
+): Job = endpoint
+    .subscribe(MagixRegistryMessage.format, originFilter, targetFilter)
     .onEach { (magixMessage, payload) ->
         try {
-            when {
-                payload is MagixRegistryRequestMessage -> {
+            when (payload) {
+                is MagixRegistryRequestMessage -> {
                     endpoint.send(
                         MagixRegistryMessage.format,
-                        MagixRegistryValueMessage(payload.propertyName, registry.get(payload.propertyName) ?: JsonNull),
+                        MagixRegistryValueMessage(payload.key, registry.get(payload.key) ?: Meta.EMPTY),
                         source = endpointName,
                         target = magixMessage.sourceEndpoint,
                         parentId = magixMessage.id
                     )
                 }
 
-                payload is MagixRegistryModifyMessage && registry is MutableMagixRegistry -> {
-                    registry.set(payload.propertyName, payload.value, magixMessage.user)
+                is MagixRegistryModifyMessage if registry is MutableMagixRegistry -> {
+                    registry.set(payload.key, payload.value, magixMessage.user)
                     // Broadcast updates. Do not set target
                     endpoint.send(
                         MagixRegistryMessage.format,
                         MagixRegistryValueMessage(
-                            payload.propertyName,
-                            registry.get(payload.propertyName)
+                            payload.key,
+                            registry.get(payload.key)
                         ),
                         source = endpointName,
                         parentId = magixMessage.id
                     )
                 }
+                else -> {
+                    //do nothing
+                }
             }
         } catch (ex: Exception) {
+            if (ex is CancellationException) {
+                currentCoroutineContext().ensureActive()
+            }
             endpoint.send(
                 MagixRegistryMessage.format,
-                MagixRegistryErrorMessage(payload.propertyName, ex::class.simpleName, ex.message),
+                MagixRegistryErrorMessage(payload.key, ex::class.simpleName, ex.message),
                 source = endpointName,
                 target = magixMessage.sourceEndpoint,
                 parentId = magixMessage.id
@@ -119,7 +130,7 @@ public fun CoroutineScope.launchMagixRegistry(
     }.launchIn(this)
 
 /**
- * Request a property with given name and return a [Flow] of pairs (sourceEndpoint, value).
+ * Request a property with given name and return a [Flow] of pairs (sourceEndpoint, value) for each registry node on the bus.
  *
  * Flow is ordered by response receive time.
  * The subscriber can terminate the flow at any moment to stop subscription, or use it indefinitely to continue observing changes.
@@ -129,18 +140,16 @@ public fun CoroutineScope.launchMagixRegistry(
  *
  * @param sourceEndpoint the name of endpoint requesting a property
  */
-public suspend fun MagixEndpoint.getProperty(
+public suspend fun MagixEndpoint.readRegistry(
     propertyName: String,
     sourceEndpoint: String,
     user: JsonElement? = null,
     registryEndpoint: String? = null,
-): Flow<Pair<String, JsonElement>> = subscribe(
+): Flow<MagixRegistryValueMessage> = subscribe(
     MagixRegistryMessage.format,
     originFilter = registryEndpoint?.let { setOf(it) }
-).mapNotNull { (message, response) ->
-    if (response is MagixRegistryValueMessage && response.propertyName == propertyName) {
-        message.sourceEndpoint to (response.value ?: return@mapNotNull null)
-    } else null
+).filterIsInstance<MagixRegistryValueMessage>().filter {response->
+    response.key == propertyName && response.value != null
 }.also {
     //send the initial request after subscription
     send(

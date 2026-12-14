@@ -1,0 +1,7 @@
+{
+  "registry": {
+    "defaults": {
+      "someKey": "someValue"
+    }
+  }
+}

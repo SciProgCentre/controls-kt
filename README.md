@@ -78,6 +78,7 @@ Example view of a demo:
 > - [deviceManager](controls-core/src/commonMain/kotlin/space/kscience/controls/manager) : DataForge DI integration for devices. Includes device builders.
 > - [ports](controls-core/src/commonMain/kotlin/space/kscience/controls/ports) : Working with asynchronous data sending and receiving raw byte arrays
 > - [clock](controls-core/src/commonMain/kotlin/space/kscience/controls/time) : Clock management and time manipulation (virtual and compressed time)
+> - [registry](controls-core/src/commonMain/kotlin/space/kscience/controls/manager/RegistryPlugin.kt) : Local context-bound key-value registry
 
 
 ### [controls-expressions](controls-expressions)

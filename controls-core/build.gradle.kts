@@ -77,4 +77,10 @@ readme{
             Clock management and time manipulation (virtual and compressed time)
         """.trimIndent()
     }
+
+    feature("registry", ref = "src/commonMain/kotlin/space/kscience/controls/manager/RegistryPlugin.kt"){
+        """
+            Local context-bound key-value registry
+        """.trimIndent()
+    }
 }

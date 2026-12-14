@@ -21,6 +21,8 @@ import space.kscience.controls.constructor.install
 import space.kscience.controls.demo.visual.DeviceVisualisation
 import space.kscience.controls.expressions.ControlsExpressionPlugin
 import space.kscience.controls.manager.DeviceManager
+import space.kscience.controls.manager.RegistryPlugin
+import space.kscience.controls.manager.readRegistry
 import space.kscience.controls.storage.*
 import space.kscience.controls.tagtable.OpcTagSourceConfig
 import space.kscience.controls.tagtable.PlcTagTable
@@ -122,6 +124,11 @@ private fun TagTableConfiguration.sourceStateExportColumns(): List<ExportColumn>
 
 // IMPORTANT: run in blocking mode
 suspend fun main() {
+
+    val contextConfiguration = {}::class.java.classLoader.getResourceAsStream("context.json")?.use {
+        Json.decodeFromStream<Meta>(it)
+    }
+
     val context = Context("platform") {
         plugin(DeviceManager)
         plugin(IOPlugin)
@@ -129,7 +136,12 @@ suspend fun main() {
         plugin(ControlsExpressionPlugin)
         plugin(ControlsUtilitiesPlugin)
         plugin(SlfLogManager)
+        contextConfiguration?.get("registry")?.let {
+            plugin(RegistryPlugin(it))
+        }
     }
+
+    check(context.readRegistry("someKey").string == "someValue")
 
     val tagTablePlugin = context.request(TagTablePlugin)
 
