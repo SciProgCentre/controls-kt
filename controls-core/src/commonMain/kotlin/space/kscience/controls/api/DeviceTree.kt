@@ -1,7 +1,9 @@
 package space.kscience.controls.api
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import space.kscience.dataforge.meta.Meta
@@ -127,8 +129,6 @@ public fun DeviceTree.deviceMessageFlow(): Flow<DeviceMessage> = channelFlow {
         }?.launchIn(this)
     }
 
-    updateRootFlow(device)
-
     fun updateChildFlow(childName: String, childDevice: DeviceTree?) {
         childrenJobs[childName]?.cancel()
         if (childDevice != null) {
@@ -140,11 +140,26 @@ public fun DeviceTree.deviceMessageFlow(): Flow<DeviceMessage> = channelFlow {
         }
     }
 
+    // Subscribe to tree changes before reading the initial snapshot to avoid missing concurrent updates.
+    val changes = Channel<DeviceTreeMessage>(Channel.BUFFERED)
+    launch(start = CoroutineStart.UNDISPATCHED) {
+        var failure: Throwable? = null
+        try {
+            treeMessageFlow.collect { changes.send(it) }
+        } catch (t: Throwable) {
+            failure = t
+            throw t
+        } finally {
+            changes.close(failure)
+        }
+    }
+
+    updateRootFlow(device)
     children.forEach { (childName, childDevice) ->
         updateChildFlow(childName, childDevice)
     }
 
-    treeMessageFlow.onEach { treeMessage ->
+    for (treeMessage in changes) {
         when (treeMessage) {
             is DeviceTreeChildDeviceChangedMessage -> updateChildFlow(
                 treeMessage.childDeviceName,
@@ -153,5 +168,5 @@ public fun DeviceTree.deviceMessageFlow(): Flow<DeviceMessage> = channelFlow {
 
             is DeviceTreeRootDeviceChangedMessage -> updateRootFlow(device)
         }
-    }.launchIn(this)
+    }
 }

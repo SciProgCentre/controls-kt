@@ -1,6 +1,7 @@
 package space.kscience.controls.client
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -199,13 +200,16 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
     deviceEndpoint: String,
 ): DeviceTree {
     val devices = mutableMapOf<Name, DeviceClient>()
+    val treeMessages = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     val subscription = subscribe(DeviceManager.magixFormat, originFilter = listOf(deviceEndpoint))
         .map { it.second }
         .shareIn(context, SharingStarted.Eagerly)
 
     subscription.filterIsInstance<DescriptionMessage>().onEach { descriptionMessage ->
-        devices.getOrPut(descriptionMessage.sourceDevice) {
+        val name = descriptionMessage.sourceDevice
+        val isNew = name !in devices
+        devices.getOrPut(name) {
             DeviceClient(
                 context = context,
                 deviceName = descriptionMessage.sourceDevice,
@@ -223,6 +227,15 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
             }
         }.run {
             propertyDescriptors = descriptionMessage.properties
+        }
+        if (isNew) {
+            treeMessages.tryEmit(
+                if (name.isEmpty()) {
+                    DeviceTreeRootDeviceChangedMessage(descriptionMessage.time, Name.EMPTY)
+                } else {
+                    DeviceTreeChildDeviceChangedMessage(descriptionMessage.time, name.toString(), Name.EMPTY)
+                }
+            )
         }
     }.launchIn(context)
 
@@ -244,7 +257,7 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
                     name.toString() to DeviceTree(tree)
                 }
 
-        override val treeMessageFlow = subscription.filterIsInstance<DeviceTreeMessage>()
+        override val treeMessageFlow: Flow<DeviceTreeMessage> = treeMessages
     }
 }
 

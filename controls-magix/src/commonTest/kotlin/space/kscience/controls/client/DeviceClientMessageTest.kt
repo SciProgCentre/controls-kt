@@ -135,4 +135,39 @@ internal class DeviceClientMessageTest {
         assertEquals(Meta.EMPTY, execute.await())
         context.close()
     }
+
+    @Test
+    fun testRemoteTreeAnnouncesLateDevices() = runTest {
+        val context = Context("remote-tree-late") {
+            coroutineContext(backgroundScope.coroutineContext)
+        }
+        val incoming = MutableSharedFlow<MagixMessage>()
+        val endpoint = object : MagixEndpoint {
+            override fun subscribe(filter: MagixMessageFilter): Flow<MagixMessage> = incoming
+            override suspend fun broadcast(message: MagixMessage) {}
+            override fun close() {}
+        }
+        suspend fun emit(message: DeviceMessage) {
+            incoming.emit(
+                MagixMessage(
+                    format = DeviceManager.magixFormat.defaultFormat,
+                    payload = MagixEndpoint.magixJson.encodeToJsonElement(DeviceManager.magixFormat.serializer, message),
+                    sourceEndpoint = "device",
+                )
+            )
+        }
+        val hub = endpoint.remoteDeviceTree(context, "client", "device")
+        val received = mutableListOf<DeviceMessage>()
+        backgroundScope.launch { hub.deviceMessageFlow().collect { received.add(it) } }
+        runCurrent()
+
+        for (name in listOf(Name.EMPTY, Name.of("child"))) {
+            emit(DescriptionMessage(Instant.fromEpochMilliseconds(0), Meta.EMPTY, emptyList(), emptyList(), name))
+            runCurrent()
+            emit(PropertyChangedMessage(Instant.fromEpochMilliseconds(1), "value", Meta.EMPTY, name))
+            runCurrent()
+        }
+        assertEquals(listOf(Name.EMPTY, Name.of("child")), received.filterIsInstance<PropertyChangedMessage>().map { it.sourceDevice })
+        context.close()
+    }
 }
