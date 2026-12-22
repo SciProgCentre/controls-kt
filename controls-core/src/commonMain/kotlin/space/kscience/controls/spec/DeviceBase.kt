@@ -22,6 +22,7 @@ import space.kscience.dataforge.meta.get
 import space.kscience.dataforge.meta.int
 import space.kscience.dataforge.names.Name
 import kotlin.coroutines.CoroutineContext
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -182,6 +183,7 @@ public abstract class DeviceBase(
         return spec.executeWithMeta(argument ?: Meta.EMPTY)
     }
 
+    @Volatile
     final override var lifecycleState: LifecycleState = LifecycleState.STOPPED
         private set
 

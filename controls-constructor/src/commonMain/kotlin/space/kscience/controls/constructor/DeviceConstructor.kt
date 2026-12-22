@@ -21,6 +21,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.properties.PropertyDelegateProvider
 import kotlin.properties.ReadOnlyProperty
 import kotlin.reflect.KProperty
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
 
@@ -206,6 +207,7 @@ public open class DeviceConstructor(
         return action(argument)
     }
 
+    @Volatile
     final override var lifecycleState: LifecycleState = STOPPED
         private set
 

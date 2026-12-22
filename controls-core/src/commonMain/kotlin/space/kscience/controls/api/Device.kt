@@ -1,6 +1,8 @@
 package space.kscience.controls.api
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.*
@@ -159,5 +161,12 @@ public fun Device.onLifecycleEvent(
  */
 public suspend fun Device.awaitLifecycleState(state: LifecycleState) {
     if (lifecycleState == state) return
-    messageFlow.filterIsInstance<DeviceLifeCycleMessage>().first { it.state == state }
+    channelFlow {
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            messageFlow.filterIsInstance<DeviceLifeCycleMessage>().collect {
+                if (it.state == state) send(Unit)
+            }
+        }
+        if (lifecycleState == state) send(Unit)
+    }.first()
 }
