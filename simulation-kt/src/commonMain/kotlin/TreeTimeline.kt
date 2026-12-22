@@ -1,7 +1,6 @@
 package space.kscience.simulation
 
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -22,6 +21,99 @@ public class TreeTimeline<E : Any>(
     coroutineContext: CoroutineContext,
 ) : ForkingTimeline<E>, AutoCloseable {
 
+    private class BranchTracker<E : Any>(
+        val startTime: Instant,
+        val observer: TimelineObserver,
+        val channel: Channel<TaggedEvent<E>>,
+    ) {
+        fun close() {
+            observer.close()
+            channel.close()
+        }
+    }
+
+    private inner class TreeObserver(
+        context: CoroutineContext,
+        private val localTracker: BranchTracker<E>,
+        collector: suspend Flow<E>.() -> Unit,
+    ) : TimelineObserver {
+        override val time = MutableStateFlow(startTime)
+
+        private val collectMutex = Mutex()
+        private val trackersMutex = Mutex()
+        private val childTrackers = MutableStateFlow<List<BranchTracker<E>>>(emptyList())
+
+        private val delivery = ObserverDelivery(
+            scope = timelineScope,
+            collectorContext = context,
+            observerTime = time,
+            onTimeAdvanced = { instant ->
+                _time.update { current -> if (instant > current) instant else current }
+            },
+            collector = collector,
+        )
+
+        suspend fun syncChildren(snapshot: List<TreeTimeline<E>>): List<BranchTracker<E>> = trackersMutex.withLock {
+            val existing = childTrackers.value
+            if (delivery.isClosed || snapshot.size <= existing.size) return@withLock existing
+            val added = mutableListOf<BranchTracker<E>>()
+            for (i in existing.size until snapshot.size) {
+                val child = snapshot[i]
+                val sourceIndex = i + 1
+                val branchChannel = Channel<TaggedEvent<E>>(Channel.UNLIMITED)
+                var seq = 0L
+                val childObserver = child.observeEach { event ->
+                    branchChannel.trySend(TaggedEvent(event, timeOf(event), sourceIndex, seq++))
+                }
+                added.add(BranchTracker(child.startTime, childObserver, branchChannel))
+            }
+            if (delivery.isClosed) {
+                added.forEach { it.close() }
+                return@withLock existing
+            }
+            val updated = existing + added
+            childTrackers.value = updated
+            updated
+        }
+
+        override suspend fun collect(upTo: Instant) = collectMutex.withLock {
+            require(upTo >= time.value) { "Requested time $upTo is lower than observed ${time.value}" }
+            if (delivery.isClosed) return@withLock
+
+            val trackers = buildList {
+                add(localTracker)
+                addAll(syncChildren(children.value))
+            }
+
+            coroutineScope {
+                trackers.forEach { tracker ->
+                    if (upTo >= tracker.startTime && upTo >= tracker.observer.time.value) {
+                        launch { tracker.observer.collect(upTo) }
+                    }
+                }
+            }
+
+            val batch = ArrayList<TaggedEvent<E>>()
+            for (tracker in trackers) {
+                while (true) {
+                    val item = tracker.channel.tryReceive().getOrNull() ?: break
+                    batch.add(item)
+                }
+            }
+            batch.sort()
+            for (tagged in batch) {
+                if (!delivery.sendAndAwait(tagged.event, tagged.time)) break
+            }
+        }
+
+        override fun close() {
+            if (!delivery.close()) return
+            localTracker.close()
+            childTrackers.value.forEach { it.close() }
+            observers.update { it - this }
+        }
+    }
+
     private val timelineScope: CoroutineScope = CoroutineScope(
         coroutineContext +
                 SupervisorJob(coroutineContext[Job]) +
@@ -29,93 +121,77 @@ public class TreeTimeline<E : Any>(
                 CoroutineName("TreeTimeline[${hashCode().toString(16)}]")
     )
 
-    override fun timeOf(event: E): Instant = timeOf(event)
+    private val closed = MutableStateFlow(false)
 
-    private val _time = MutableStateFlow<Instant>(startTime)
+    private val local = SharedTimeline(startTime, timeOf, coroutineContext = timelineScope.coroutineContext)
+
+    private val children = MutableStateFlow<List<TreeTimeline<E>>>(emptyList())
+
+    override fun timeOf(event: E): Instant = event.timeOf()
+
+    private val _time = MutableStateFlow(startTime)
 
     override val time: StateFlow<Instant> get() = _time
 
+    override val lastEvent: E? get() = local.lastEvent
+
+    override suspend fun emit(value: E) {
+        local.emit(value)
+    }
+
+    public suspend fun completeThrough(upTo: Instant) {
+        local.completeThrough(upTo)
+        children.value.forEach { it.completeThrough(upTo) }
+    }
+
+    public suspend fun finish() {
+        local.finish()
+        children.value.forEach { it.finish() }
+    }
+
+    private val observers = MutableStateFlow<Set<TreeObserver>>(emptySet())
+
     override suspend fun advance(toTime: Instant) {
         coroutineScope {
-            observers.forEach {
+            observers.value.forEach { observer ->
                 launch {
-                    it.collect(toTime)
+                    observer.collect(toTime)
                 }
             }
         }
     }
 
-    private val mutex = Mutex()
-
-    private val buffer = mutableListOf<E>()
-
-    private val branches: MutableSet<TimelineObserver> = mutableSetOf()
-
-    private val events = MutableSharedFlow<E>(1)
-
-    override val lastEvent: E? get() = events.replayCache.lastOrNull()
-
-    override suspend fun emit(value: E) {
-        mutex.withLock {
-            buffer.add(value)
-        }
-    }
-
-    private val observers: MutableSet<TimelineObserver> = mutableSetOf()
-
-    /**
-     * Update time on this channel event
-     */
-    private val feedbackChannel = Channel<Unit>(onBufferOverflow = BufferOverflow.DROP_OLDEST)
-
     override suspend fun observe(collector: suspend Flow<E>.() -> Unit): TimelineObserver {
         val context = currentCoroutineContext()
-        val observer = object : TimelineObserver {
-            // observed time
-            override val time = MutableStateFlow(startTime)
-
-            private val channel = Channel<E>()
-
-            private val collectJob = timelineScope.launch(context) {
-                channel.consumeAsFlow().onEach {
-                    time.emit(timeOf(it))
-                    feedbackChannel.send(Unit)
-                }.collector()
-            }
-
-            private val mutex = Mutex()
-
-            override suspend fun collect(upTo: Instant) = mutex.withLock {
-                require(upTo >= time.value) { "Requested time $upTo is lower than observed ${time.value}" }
-                TODO("Not yet implemented")
-//                events().takeWhile {
-//                    timeOf(it) <= upTo
-//                }.collect {
-//                    channel.send(it)
-//                }
-            }
-
-            override fun close() {
-                collectJob.cancel()
-                observers.remove(this)
-            }
-
+        val localChannel = Channel<TaggedEvent<E>>(Channel.UNLIMITED)
+        var localSeq = 0L
+        val localObserver = local.observeEach { event ->
+            localChannel.trySend(TaggedEvent(event, timeOf(event), 0, localSeq++))
         }
-        observers.add(observer)
+        val observer = TreeObserver(context, BranchTracker(startTime, localObserver, localChannel), collector)
+        observer.syncChildren(children.value)
+        observers.update { it + observer }
         return observer
     }
 
     override suspend fun fork(): TreeTimeline<E> {
+        check(!closed.value) { "Cannot fork a closed TreeTimeline" }
         val theFork = TreeTimeline(time.value, timeOf, timelineScope.coroutineContext)
-        branches.add(theFork.observeEach {
-            emit(it)
-        })
+        val snapshot = children.updateAndGet { it + theFork }
+        if (closed.value) {
+            children.update { it - theFork }
+            theFork.close()
+            throw IllegalStateException("TreeTimeline was closed concurrently")
+        }
+        observers.value.forEach { it.syncChildren(snapshot) }
         return theFork
     }
 
     override fun close() {
-        observers.forEach { it.close() }
-        branches.forEach { it.close() }
+        if (!closed.compareAndSet(false, true)) return
+        observers.getAndUpdate { emptySet() }.forEach { it.close() }
+        children.value.forEach { it.close() }
+        local.close()
         timelineScope.cancel()
     }
 }
