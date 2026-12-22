@@ -1,8 +1,9 @@
 package space.kscience.controls.expressions
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import space.kscience.controls.constructor.ValueState
 import space.kscience.controls.constructor.ValueStateWithDependencies
 import space.kscience.controls.time.ValueWithTime
@@ -14,6 +15,7 @@ import space.kscience.kmath.expressions.*
 import space.kscience.kmath.operations.ExtendedField
 import space.kscience.kmath.operations.Float64Field
 import space.kscience.kmath.structures.MutableBufferFactory
+import kotlin.time.Instant
 
 /**
  * A class that represents a mathematical expression evaluation system for observable value states.
@@ -38,19 +40,22 @@ public class ValueStateAlgebra : ExpressionAlgebra<Double?, ValueState<Double?>>
             }
 
 
-        override val valueWithTime: ValueWithTime<Double?>
-            get() {
-                val dependencyValues = args.mapValues { it.value.valueWithTime }
-                val time = dependencyValues.maxOf { it.value.time }
-                val value = mst.interpret(
-                    algebra = Float64Field,
-                    arguments = args.mapValues { it.value.value ?: return ValueWithTime(null, time) }
-                )
-                return ValueWithTime(value, time)
-            }
+        private fun evaluate(samples: Map<Symbol, ValueWithTime<Double?>>): ValueWithTime<Double?> {
+            val time = samples.values.maxOfOrNull { it.time } ?: Instant.DISTANT_PAST
+            val values = samples.mapValues { it.value.value ?: return ValueWithTime(null, time) }
+            return ValueWithTime(mst.interpret(Float64Field, values), time)
+        }
 
-        override fun subscribeWithTime(): Flow<ValueWithTime<Double?>> =
-            args.values.map { it.subscribe() }.merge().map { valueWithTime }
+        override val valueWithTime: ValueWithTime<Double?>
+            get() = evaluate(args.mapValues { it.value.valueWithTime })
+
+        override fun subscribeWithTime(): Flow<ValueWithTime<Double?>> = if (args.isEmpty()) {
+            flowOf(valueWithTime)
+        } else {
+            combine(args.map { (symbol, state) ->
+                state.subscribeWithTime().map { symbol to it }
+            }) { samples -> evaluate(samples.toMap()) }
+        }
 
         override fun toString(): String = "MstValueState(mst=\"${mst.toLatexString()}\", dependencies=${args})"
     }
@@ -61,8 +66,27 @@ public class ValueStateAlgebra : ExpressionAlgebra<Double?, ValueState<Double?>>
     private fun wrapValueState(arg: ValueState<Double?>): MstValueState = if (arg is MstValueState) {
         arg
     } else {
-        val argSymbol = Symbol(arg.hashCode().toHexString())
+        val argSymbol = Symbol("_0")
         MstValueState(argSymbol, mapOf(argSymbol to arg))
+    }
+
+    private fun mergeRight(
+        leftArgs: Map<Symbol, ValueState<Double?>>,
+        right: MstValueState,
+    ): Pair<MST, Map<Symbol, ValueState<Double?>>> {
+        val merged = leftArgs.toMutableMap()
+        var index = merged.size
+        val remapping = right.args.mapValues { (symbol, source) ->
+            merged.entries.firstOrNull { it.value === source }?.key ?: run {
+                var target = symbol
+                while (target in merged) target = Symbol("_${index++}")
+                merged[target] = source
+                target
+            }
+        }
+        val mst = if (remapping.all { (k, v) -> k == v }) right.mst
+        else right.mst.interpret(MstNumericAlgebra, remapping)
+        return mst to merged
     }
 
     private fun unaryMstTransform(
@@ -79,16 +103,13 @@ public class ValueStateAlgebra : ExpressionAlgebra<Double?, ValueState<Double?>>
         transform: MstExtendedField.(left: MST, right: MST) -> MST
     ): MstValueState {
         val leftMstArg = wrapValueState(leftArg)
-        val rightMstArg = wrapValueState(rightArg)
-        return MstValueState(
-            MstExtendedField.transform(leftMstArg.mst, rightMstArg.mst),
-            leftMstArg.args + rightMstArg.args
-        )
+        val (rightMst, args) = mergeRight(leftMstArg.args, wrapValueState(rightArg))
+        return MstValueState(MstExtendedField.transform(leftMstArg.mst, rightMst), args)
     }
 
-
     override fun const(value: Double?): ValueState<Double?> =
-        MstValueState(MST.Numeric(value ?: Double.NaN), emptyMap())
+        if (value == null) ValueState(null)
+        else MstValueState(MST.Numeric(value), emptyMap())
 
     override fun number(value: Number): ValueState<Double?> = const(value.toDouble())
 

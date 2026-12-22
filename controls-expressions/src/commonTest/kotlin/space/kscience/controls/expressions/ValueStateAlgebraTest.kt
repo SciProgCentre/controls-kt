@@ -3,8 +3,13 @@
 package space.kscience.controls.expressions
 
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import space.kscience.controls.constructor.VirtualValueState
 import space.kscience.controls.constructor.ValueState
@@ -14,8 +19,11 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 /*
  * LLM generated code: Tests for ValueStateAlgebra verifying static expression evaluation,
@@ -148,5 +156,78 @@ class ValueStateAlgebraTest {
         assertTrue(second.time >= first.time)
 
         job.cancel()
+    }
+
+    @Test
+    fun testConstNullAndEmptyArgs() = runTest {
+        val algebra = ValueStateAlgebra()
+        val nullConst = algebra.const(null)
+        assertNull(nullConst.value)
+        assertEquals(ValueWithTime<Double?>(null, Instant.DISTANT_PAST), nullConst.subscribeWithTime().first())
+
+        val two = algebra.const(2.0)
+        assertEquals(ValueWithTime<Double?>(2.0, Instant.DISTANT_PAST), two.valueWithTime)
+        assertEquals(ValueWithTime<Double?>(2.0, Instant.DISTANT_PAST), two.subscribeWithTime().first())
+    }
+
+    @Test
+    fun testValueWithTimeReadsEachDependencyOnce() {
+        val t0 = Instant.fromEpochSeconds(1_000)
+        var reads = 0
+        val source = object : ValueState<Double?> {
+            override val valueWithTime
+                get() = if (reads++ == 0) ValueWithTime(2.0, t0) else ValueWithTime(9.0, t0 + 1.seconds)
+            override fun subscribeWithTime() = flowOf(valueWithTime)
+            override fun toString() = "CountingState"
+        }
+        val state = ValueStateAlgebra().run { add(source, const(1.0)) }
+        assertEquals(ValueWithTime(3.0, t0), state.valueWithTime)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testSubscribeWithTimeCombinesTimestampsAndNulls() = runTest {
+        val t0 = Instant.fromEpochSeconds(1_000)
+        val samples = MutableStateFlow(ValueWithTime<Double?>(2.0, t0))
+        val source = object : ValueState<Double?> {
+            override val valueWithTime get() = samples.value
+            override fun subscribeWithTime() = samples
+            override fun toString() = "SharedState"
+        }
+        val state = ValueStateAlgebra().run { add(add(source, const(1.0)), scale(source, 2.0)) }
+        val received = mutableListOf<ValueWithTime<Double?>>()
+        backgroundScope.launch { state.subscribeWithTime().collect { received.add(it) } }
+        runCurrent()
+        assertEquals(ValueWithTime(7.0, t0), received.last())
+
+        samples.value = ValueWithTime(null, t0 + 1.seconds)
+        runCurrent()
+        assertEquals(ValueWithTime<Double?>(null, t0 + 1.seconds), received.last())
+
+        samples.value = ValueWithTime(2.0, t0 + 2.seconds)
+        runCurrent()
+        assertEquals(ValueWithTime(7.0, t0 + 2.seconds), received.last())
+    }
+
+    @Test
+    fun testDistinctDependenciesWithSameHashCode() {
+        class EqualState(var v: Double) : ValueState<Double?> {
+            override val valueWithTime get() = ValueWithTime<Double?>(v, Instant.DISTANT_PAST)
+            override fun subscribeWithTime() = flowOf(valueWithTime)
+            override fun equals(other: Any?): Boolean = other is EqualState
+            override fun hashCode(): Int = 7
+            override fun toString() = "EqualState($v)"
+        }
+        val a = EqualState(1.0)
+        val b = EqualState(2.0)
+        val left = ValueStateAlgebra().run { add(a, const(3.0)) }
+        val right = ValueStateAlgebra().run { add(b, const(4.0)) }
+        val sum = ValueStateAlgebra().add(left, right)
+        assertEquals(10.0, sum.value)
+        assertEquals(0.5, ValueStateAlgebra().divide(a, b).value)
+        assertEquals(4.0 / 6.0, ValueStateAlgebra().divide(left, right).value)
+        a.v = 11.0
+        b.v = 22.0
+        assertEquals(40.0, sum.value)
     }
 }
