@@ -79,16 +79,16 @@ public fun ValueState<Double?>.integrate(
 public fun ValueState<Double?>.accumulate(
     window: Duration,
     scope: CoroutineScope,
-    startingValue: ValueWithTime<Double> = valueWithTime.withDefault(0.0)
+    startingValue: ValueWithTime<Double> = ValueWithTime(0.0, Instant.DISTANT_PAST)
 ): ValueState<Double> = object : ValueStateWithDependencies<Double> {
     private val history: MutableList<ValueWithTime<Double>> = mutableListOf(startingValue)
     private val state: MutableStateFlow<ValueWithTime<Double>> = MutableStateFlow(startingValue)
     private val mutex = Mutex()
 
     private val job = this@accumulate.subscribeWithTime().onEach { (value, time) ->
-        //out of order samples are ignored
-        if (time < state.value.time) return@onEach
         mutex.withLock {
+            //out of order samples are ignored
+            if (time < state.value.time) return@withLock
             if (value != null) {
                 history.add(ValueWithTime(value, time))
             }

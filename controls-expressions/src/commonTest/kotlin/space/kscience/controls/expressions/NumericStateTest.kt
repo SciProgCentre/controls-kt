@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import space.kscience.controls.expressions.accumulate
 import space.kscience.controls.expressions.differentiate
 import space.kscience.controls.expressions.integrate
 import space.kscience.controls.time.ValueWithTime
@@ -194,5 +195,52 @@ class NumericStateTest {
                 assertEquals(rate, diff.value, 1e-9, "Diff equality failed on step $i")
             }
         }
+    }
+
+    @Test
+    fun testAccumulateDefaultAndExplicitStartingValue() = runTest(timeout = 5.seconds) {
+        val t0 = Instant.fromEpochSeconds(1_000)
+        val initial = ValueWithTime(3.0, t0)
+        val source = CustomTimedState(initial)
+        val defaultAcc = source.accumulate(10.seconds, backgroundScope)
+        val expiredSeedAcc = source.accumulate(10.seconds, backgroundScope, ValueWithTime(10.0, t0 - 11.seconds))
+
+        assertEquals(ValueWithTime(0.0, Instant.DISTANT_PAST), defaultAcc.valueWithTime)
+        runCurrent()
+        assertEquals(initial, defaultAcc.valueWithTime)
+        assertEquals(initial, expiredSeedAcc.valueWithTime)
+
+        source.emit(5.0, t0)
+        runCurrent()
+        assertEquals(ValueWithTime(8.0, t0), defaultAcc.valueWithTime)
+    }
+
+    @Test
+    fun testAccumulateWindowExpiryNullAndOutOfOrder() = runTest(timeout = 5.seconds) {
+        val t0 = Instant.fromEpochSeconds(1_000)
+        val source = CustomTimedState(ValueWithTime(3.0, t0))
+        val acc = source.accumulate(10.seconds, backgroundScope)
+        runCurrent()
+        assertEquals(ValueWithTime(3.0, t0), acc.valueWithTime)
+
+        source.emit(5.0, t0 + 4.seconds)
+        runCurrent()
+        assertEquals(ValueWithTime(8.0, t0 + 4.seconds), acc.valueWithTime)
+
+        source.emit(99.0, t0 + 2.seconds)
+        runCurrent()
+        assertEquals(ValueWithTime(8.0, t0 + 4.seconds), acc.valueWithTime)
+
+        source.emit(null, t0 + 11.seconds)
+        runCurrent()
+        assertEquals(ValueWithTime(5.0, t0 + 11.seconds), acc.valueWithTime)
+
+        source.emit(2.0, t0 + 14.seconds)
+        runCurrent()
+        assertEquals(ValueWithTime(7.0, t0 + 14.seconds), acc.valueWithTime)
+
+        source.emit(1.0, t0 + 15.seconds)
+        runCurrent()
+        assertEquals(ValueWithTime(3.0, t0 + 15.seconds), acc.valueWithTime)
     }
 }
