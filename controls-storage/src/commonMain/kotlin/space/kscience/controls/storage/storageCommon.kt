@@ -1,9 +1,9 @@
 package space.kscience.controls.storage
 
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,28 +25,40 @@ public fun DeviceManager.storage(
 ): DeviceMessageStorage = factory.build(context, meta)
 
 /**
- * Aggregates elements emitted by the source flow into lists based on a specified time window duration.
- * Each list corresponds to the elements collected during the time window, starting from the first emission.
- *
+ * Groups elements into non-empty windows starting with the first collected element.
+ * Normal completion flushes remaining elements; failure or cancellation does not.
  */
-public fun <T> Flow<T>.timeWindowed(duration: Duration): Flow<List<T>> = channelFlow {
-    val mutex = Mutex()
-    val collector = ArrayList<T>()
-    collect {
-        mutex.withLock {
-            collector.add(it)
+public fun <T> Flow<T>.timeWindowed(duration: Duration): Flow<List<T>> {
+    require(duration.isPositive()) { "Window duration must be positive" }
+    return channelFlow {
+        val mutex = Mutex()
+        val collector = ArrayList<T>()
+        var timerJob: Job? = null
+
+        suspend fun flush() {
+            val batch = mutex.withLock {
+                if (collector.isEmpty()) return
+                timerJob = null
+                collector.toList().also { collector.clear() }
+            }
+            send(batch)
         }
-    }
-    launch {
-        while (isActive) {
-            delay(duration)
+
+        collect { item ->
             mutex.withLock {
-                if (collector.isNotEmpty()) {
-                    send(collector.toList())
+                val first = collector.isEmpty()
+                collector.add(item)
+                if (first) {
+                    timerJob = launch {
+                        delay(duration)
+                        flush()
+                    }
                 }
-                collector.clear()
             }
         }
+        val trailingTimer = mutex.withLock { timerJob.also { timerJob = null } }
+        trailingTimer?.cancelAndJoin()
+        flush()
     }
 }
 
@@ -83,5 +95,3 @@ public fun DeviceManager.storeMessages(
         logger.debug { "Message storage closed" }
     }.launchIn(context)
 }
-
-

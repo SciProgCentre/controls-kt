@@ -17,6 +17,9 @@ kscience {
         api(libs.tables.kt)
         api(libs.cache4k)
     }
+    commonTest {
+        implementation(spclibs.kotlinx.coroutines.test)
+    }
     jvmMain {
 //        api(projects.magix.magixApi)
 //        api(projects.controlsMagix)
