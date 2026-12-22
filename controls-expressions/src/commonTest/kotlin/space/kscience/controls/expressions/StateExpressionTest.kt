@@ -1,11 +1,15 @@
 package space.kscience.controls.constructor
 
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import space.kscience.controls.api.*
 import space.kscience.controls.expressions.*
 import space.kscience.controls.manager.DeviceManager
 import space.kscience.controls.manager.install
 import space.kscience.controls.nullable
+import space.kscience.controls.time.ValueWithTime
 import space.kscience.dataforge.context.*
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.meta.MetaConverter
@@ -18,6 +22,7 @@ import kotlin.math.E
 import kotlin.math.PI
 import kotlin.test.*
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
 class StateExpressionTest {
 
@@ -382,4 +387,36 @@ class StateExpressionTest {
         }
     }
 
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun testExpressionStopsWithOwningDevice() = runTest(timeout = 5.seconds) {
+        val context = Context("expression-owner-stop") { coroutineContext(backgroundScope.coroutineContext) }
+        val t0 = Instant.fromEpochSeconds(1_000)
+        val samples = MutableStateFlow(ValueWithTime<Double?>(10.0, t0))
+        val source = object : ValueState<Double?> {
+            override val valueWithTime get() = samples.value
+            override fun subscribeWithTime() = samples
+            override fun toString() = "TimedSource"
+        }
+        val device = object : DeviceConstructor(context) {
+            val derived by expression(
+                ValueStateExpression.Unary("diff", ValueStateExpression.Symbol("x")),
+                resolveBinding = { source }
+            )
+        }
+        device.start()
+        val derived = device.derived
+        runCurrent()
+        samples.value = ValueWithTime(20.0, t0 + 1.seconds)
+        runCurrent()
+        assertEquals(10.0, derived.value)
+
+        device.stop()
+        runCurrent()
+        samples.value = ValueWithTime(40.0, t0 + 2.seconds)
+        runCurrent()
+        assertEquals(10.0, derived.value)
+        context.close()
+    }
 }
