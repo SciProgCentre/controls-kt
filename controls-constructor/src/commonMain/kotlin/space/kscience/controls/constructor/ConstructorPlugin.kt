@@ -1,7 +1,8 @@
 package space.kscience.controls.constructor
 
-import kotlinx.coroutines.flow.filterIsInstance
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import space.kscience.controls.api.*
 import space.kscience.controls.constructor.DeviceValueStateFactory.defaultValue
@@ -15,10 +16,7 @@ import space.kscience.dataforge.meta.MetaConverter
 import space.kscience.dataforge.meta.descriptors.MetaDescriptor
 import space.kscience.dataforge.meta.get
 import space.kscience.dataforge.meta.string
-import space.kscience.dataforge.names.Name
-import space.kscience.dataforge.names.last
-import space.kscience.dataforge.names.parseAsName
-import space.kscience.dataforge.names.plus
+import space.kscience.dataforge.names.*
 
 /**
  * A plugin that allows constructing value states from meta.
@@ -206,21 +204,40 @@ public fun DeviceTree.resolvePropertyState(
         context.logger.warn { "Requested property $propertyName of device $deviceName is not found. Using late-binding state instead." }
         val lateBindValueState = LateBindValueState(defaultValue)
         context.launch {
-            deviceMessageFlow().filterIsInstance<DeviceLifeCycleMessage>().first {
-                it.sourceDevice == deviceName && it.state == LifecycleState.STARTED
-            }
-            val device = resolveDeviceOrNull(deviceName)
+            val device = awaitStartedDevice(deviceName)
             if (device != null) {
                 lateBindValueState.bind(device.propertyAsState(propertyName, MetaConverter.meta, defaultValue))
             } else {
-                context.logger.error { "Device $deviceName is not found after its start signal" }
+                context.logger.error { "Device $deviceName is not found" }
             }
         }
         return lateBindValueState
     }
 }
 
-//TODO consider more lightweight alternative for late-binding
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? {
+    val childName = name.firstOrNull()?.toStringUnescaped()
+    return channelFlow {
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            treeMessageFlow.collect { message ->
+                if (message.sourceDevice != Name.EMPTY) return@collect
+                val matches = when (message) {
+                    is DeviceTreeChildDeviceChangedMessage -> message.childDeviceName == childName
+                    is DeviceTreeRootDeviceChangedMessage -> childName == null
+                }
+                if (matches) send(Unit)
+            }
+        }
+        send(Unit)
+    }.mapLatest {
+        if (childName == null) {
+            device?.also { it.awaitLifecycleState(LifecycleState.STARTED) }
+        } else {
+            children[childName]?.awaitStartedDevice(name.cutFirst())
+        }
+    }.filterNotNull().firstOrNull()
+}
 
 /**
  * Resolves a property state for [DeviceConstructor] subtree by its name and property name.
