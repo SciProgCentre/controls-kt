@@ -1,7 +1,6 @@
 package space.kscience.controls.constructor
 
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import space.kscience.controls.api.*
@@ -215,28 +214,38 @@ public fun DeviceTree.resolvePropertyState(
     }
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
-private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? {
-    val childName = name.firstOrNull()?.toStringUnescaped()
+private suspend fun <T : Any> DeviceTree.awaitNode(
+    matches: (DeviceTreeMessage) -> Boolean,
+    read: () -> T?,
+): T? {
+    read()?.let { return it }
     return channelFlow {
         launch(start = CoroutineStart.UNDISPATCHED) {
             treeMessageFlow.collect { message ->
-                if (message.sourceDevice != Name.EMPTY) return@collect
-                val matches = when (message) {
-                    is DeviceTreeChildDeviceChangedMessage -> message.childDeviceName == childName
-                    is DeviceTreeRootDeviceChangedMessage -> childName == null
+                if (message.sourceDevice == Name.EMPTY && matches(message)) {
+                    read()?.let { send(it) }
                 }
-                if (matches) send(Unit)
             }
         }
-        send(Unit)
-    }.mapLatest {
-        if (childName == null) {
-            device?.also { it.awaitLifecycleState(LifecycleState.STARTED) }
-        } else {
-            children[childName]?.awaitStartedDevice(name.cutFirst())
-        }
-    }.filterNotNull().firstOrNull()
+        read()?.let { send(it) }
+    }.firstOrNull()
+}
+
+private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? {
+    var current = this
+    for (token in name.tokens) {
+        val childName = token.toStringUnescaped()
+        current = current.awaitNode(
+            matches = { it is DeviceTreeChildDeviceChangedMessage && it.childDeviceName == childName },
+            read = { current.children[childName] },
+        ) ?: return null
+    }
+    val target = current.awaitNode(
+        matches = { it is DeviceTreeRootDeviceChangedMessage },
+        read = { current.device },
+    ) ?: return null
+    target.awaitLifecycleState(LifecycleState.STARTED)
+    return target
 }
 
 /**
