@@ -1,8 +1,13 @@
 package space.kscience.controls.constructor
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import space.kscience.controls.api.*
 import space.kscience.controls.constructor.DeviceValueStateFactory.defaultValue
 import space.kscience.controls.constructor.DeviceValueStateFactory.deviceName
@@ -214,40 +219,63 @@ public fun DeviceTree.resolvePropertyState(
     }
 }
 
-private suspend fun <T : Any> DeviceTree.awaitNode(
-    matches: (DeviceTreeMessage) -> Boolean,
-    read: () -> T?,
-): T? {
-    read()?.let { return it }
-    return channelFlow {
-        launch(start = CoroutineStart.UNDISPATCHED) {
-            treeMessageFlow.collect { message ->
-                if (message.sourceDevice == Name.EMPTY && matches(message)) {
-                    read()?.let { send(it) }
+private fun CoroutineScope.watchStartedDevice(
+    channel: SendChannel<Device>,
+    tree: DeviceTree,
+    name: Name,
+): Job = launch(start = CoroutineStart.UNDISPATCHED) {
+    val mutex = Mutex()
+    var childJob: Job? = null
+    if (name.isEmpty()) {
+        var currentTarget: Device? = null
+        fun attachRootLocked() {
+            val target = tree.device
+            if (target === currentTarget) return
+            currentTarget = target
+            childJob?.cancel()
+            childJob = target?.let {
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    it.awaitLifecycleState(LifecycleState.STARTED)
+                    if (tree.device === it) channel.send(it)
                 }
             }
         }
-        read()?.let { send(it) }
-    }.firstOrNull()
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            tree.treeMessageFlow.collect { message ->
+                if (message.sourceDevice == Name.EMPTY && message is DeviceTreeRootDeviceChangedMessage) {
+                    mutex.withLock { attachRootLocked() }
+                }
+            }
+        }
+        mutex.withLock { attachRootLocked() }
+    } else {
+        val childName = name.first().toStringUnescaped()
+        val tail = name.cutFirst()
+        var currentChild: DeviceTree? = null
+        fun attachChildLocked() {
+            val child = tree.children[childName]
+            if (child === currentChild) return
+            currentChild = child
+            childJob?.cancel()
+            childJob = child?.let { watchStartedDevice(channel, it, tail) }
+        }
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            tree.treeMessageFlow.collect { message ->
+                if (message.sourceDevice == Name.EMPTY &&
+                    message is DeviceTreeChildDeviceChangedMessage &&
+                    message.childDeviceName == childName
+                ) {
+                    mutex.withLock { attachChildLocked() }
+                }
+            }
+        }
+        mutex.withLock { attachChildLocked() }
+    }
 }
 
-private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? {
-    var current = this
-    for (token in name.tokens) {
-        val node = current
-        val childName = token.toStringUnescaped()
-        current = node.awaitNode(
-            matches = { it is DeviceTreeChildDeviceChangedMessage && it.childDeviceName == childName },
-            read = { node.children[childName] },
-        ) ?: return null
-    }
-    val target = current.awaitNode(
-        matches = { it is DeviceTreeRootDeviceChangedMessage },
-        read = { current.device },
-    ) ?: return null
-    target.awaitLifecycleState(LifecycleState.STARTED)
-    return target
-}
+private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? = channelFlow {
+    watchStartedDevice(channel, this@awaitStartedDevice, name)
+}.firstOrNull()
 
 /**
  * Resolves a property state for [DeviceConstructor] subtree by its name and property name.

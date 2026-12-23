@@ -83,4 +83,40 @@ internal class LateBindingTest {
         groupContext.close()
         rootContext.close()
     }
+
+    @Test
+    fun testLateBindSurvivesReplacedIntermediateNode() = runTest {
+        val rootContext = Context("late-bind-replace-root") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val groupAContext = Context("late-bind-replace-a") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val groupBContext = Context("late-bind-replace-b") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val root = rootContext.request(DeviceManager)
+        val groupA = groupAContext.request(DeviceManager)
+        val groupB = groupBContext.request(DeviceManager)
+        root.registerDeviceTree("group", groupA)
+
+        val resolved = root.resolvePropertyState(rootContext, Name.of("group", "leaf"), "value")
+        runCurrent()
+
+        root.registerDeviceTree("group", groupB)
+        runCurrent()
+
+        val leaf = ValueDevice(groupBContext, 9.0)
+        leaf.start()
+        groupB.registerDevice("leaf", leaf)
+        runCurrent()
+
+        assertEquals(9.0, resolved.value.double)
+        groupBContext.close()
+        groupAContext.close()
+        rootContext.close()
+    }
 }
