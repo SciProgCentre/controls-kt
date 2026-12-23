@@ -3,9 +3,11 @@ package space.kscience.controls.api
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import space.kscience.dataforge.meta.Meta
 import space.kscience.dataforge.names.*
 import space.kscience.dataforge.provider.Provider
@@ -116,57 +118,59 @@ public fun DeviceTree.start(): Job = coroutineScope.launch {
 /**
  * Collect all messages from given [DeviceTree], applying proper relative names.
  */
-public fun DeviceTree.deviceMessageFlow(): Flow<DeviceMessage> = channelFlow {
-
+private fun CoroutineScope.collectTree(
+    channel: SendChannel<DeviceMessage>,
+    tree: DeviceTree,
+    prefix: Name,
+): Job = launch {
+    val stateMutex = Mutex()
     var deviceJob: Job? = null
-
     val childrenJobs = mutableMapOf<String, Job>()
 
-    fun updateRootFlow(device: Device?) {
+    fun updateRootFlowLocked(device: Device?) {
         deviceJob?.cancel()
         deviceJob = device?.messageFlow?.onEach { deviceMessage ->
-            send(deviceMessage)
+            channel.send(
+                if (prefix.isEmpty()) {
+                    deviceMessage
+                } else {
+                    deviceMessage.changeSource { if (it.isEmpty()) prefix else prefix + it }
+                }
+            )
         }?.launchIn(this)
     }
 
-    fun updateChildFlow(childName: String, childDevice: DeviceTree?) {
-        childrenJobs[childName]?.cancel()
+    fun updateChildFlowLocked(childName: String, childDevice: DeviceTree?) {
+        childrenJobs.remove(childName)?.cancel()
         if (childDevice != null) {
-            childrenJobs[childName] = childDevice.deviceMessageFlow().onEach { deviceMessage ->
-                send(deviceMessage.changeSource { NameToken(childName) + it })
-            }.launchIn(this)
-        } else {
-            childrenJobs.remove(childName)
+            childrenJobs[childName] = collectTree(channel, childDevice, prefix + NameToken(childName))
         }
     }
 
-    // Subscribe to tree changes before reading the initial snapshot to avoid missing concurrent updates.
-    val changes = Channel<DeviceTreeMessage>(Channel.BUFFERED)
+    // Subscribe before snapshotting current children so concurrent registrations are not missed.
     launch(start = CoroutineStart.UNDISPATCHED) {
-        var failure: Throwable? = null
-        try {
-            treeMessageFlow.collect { changes.send(it) }
-        } catch (t: Throwable) {
-            failure = t
-            throw t
-        } finally {
-            changes.close(failure)
+        tree.treeMessageFlow.collect { treeMessage ->
+            stateMutex.withLock {
+                when (treeMessage) {
+                    is DeviceTreeChildDeviceChangedMessage -> updateChildFlowLocked(
+                        treeMessage.childDeviceName,
+                        tree.children[treeMessage.childDeviceName],
+                    )
+
+                    is DeviceTreeRootDeviceChangedMessage -> updateRootFlowLocked(tree.device)
+                }
+            }
         }
     }
 
-    updateRootFlow(device)
-    children.forEach { (childName, childDevice) ->
-        updateChildFlow(childName, childDevice)
-    }
-
-    for (treeMessage in changes) {
-        when (treeMessage) {
-            is DeviceTreeChildDeviceChangedMessage -> updateChildFlow(
-                treeMessage.childDeviceName,
-                children[treeMessage.childDeviceName]
-            )
-
-            is DeviceTreeRootDeviceChangedMessage -> updateRootFlow(device)
+    stateMutex.withLock {
+        updateRootFlowLocked(tree.device)
+        tree.children.forEach { (childName, childDevice) ->
+            updateChildFlowLocked(childName, childDevice)
         }
     }
+}
+
+public fun DeviceTree.deviceMessageFlow(): Flow<DeviceMessage> = channelFlow {
+    collectTree(channel, this@deviceMessageFlow, Name.EMPTY)
 }

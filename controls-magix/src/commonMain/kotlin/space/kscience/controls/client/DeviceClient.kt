@@ -1,7 +1,6 @@
 package space.kscience.controls.client
 
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -200,7 +199,7 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
     deviceEndpoint: String,
 ): DeviceTree {
     val devices = mutableMapOf<Name, DeviceClient>()
-    val treeMessages = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val treeMessages = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 64)
 
     val subscription = subscribe(DeviceManager.magixFormat, originFilter = listOf(deviceEndpoint))
         .map { it.second }
@@ -229,7 +228,7 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
             propertyDescriptors = descriptionMessage.properties
         }
         if (isNew) {
-            treeMessages.tryEmit(
+            treeMessages.emit(
                 if (name.isEmpty()) {
                     DeviceTreeRootDeviceChangedMessage(descriptionMessage.time, Name.EMPTY)
                 } else {
@@ -257,7 +256,7 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
                     name.toString() to DeviceTree(tree)
                 }
 
-        override val treeMessageFlow: Flow<DeviceTreeMessage> = treeMessages
+        override val treeMessageFlow: Flow<DeviceTreeMessage> = merge(subscription.filterIsInstance<DeviceTreeMessage>(), treeMessages)
     }
 }
 

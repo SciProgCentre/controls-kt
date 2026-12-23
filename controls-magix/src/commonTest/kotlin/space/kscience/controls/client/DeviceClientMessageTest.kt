@@ -170,4 +170,34 @@ internal class DeviceClientMessageTest {
         assertEquals(listOf(Name.EMPTY, Name.of("child")), received.filterIsInstance<PropertyChangedMessage>().map { it.sourceDevice })
         context.close()
     }
+
+    @Test
+    fun testRemoteTreeForwardsUpstreamTreeMessages() = runTest {
+        val context = Context("remote-tree-forward") {
+            coroutineContext(backgroundScope.coroutineContext)
+        }
+        val incoming = MutableSharedFlow<MagixMessage>()
+        val endpoint = object : MagixEndpoint {
+            override fun subscribe(filter: MagixMessageFilter): Flow<MagixMessage> = incoming
+            override suspend fun broadcast(message: MagixMessage) {}
+            override fun close() {}
+        }
+        val hub = endpoint.remoteDeviceTree(context, "client", "device")
+        val treeEvents = mutableListOf<DeviceTreeMessage>()
+        backgroundScope.launch { hub.treeMessageFlow.collect { treeEvents.add(it) } }
+        runCurrent()
+
+        val remoteEvent = DeviceTreeChildDeviceChangedMessage(Instant.fromEpochMilliseconds(5), "removed", Name.EMPTY)
+        incoming.emit(
+            MagixMessage(
+                format = DeviceManager.magixFormat.defaultFormat,
+                payload = MagixEndpoint.magixJson.encodeToJsonElement(DeviceManager.magixFormat.serializer, remoteEvent),
+                sourceEndpoint = "device",
+            )
+        )
+        runCurrent()
+
+        assertEquals(listOf<DeviceTreeMessage>(remoteEvent), treeEvents)
+        context.close()
+    }
 }

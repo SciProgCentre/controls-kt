@@ -84,4 +84,59 @@ internal class DeviceTreeCompositionTest {
         assertEquals(listOf<DeviceMessage>(event.copy(sourceDevice = Name.of("child"))), received)
         context.close()
     }
+
+    @Test
+    fun testNestedDeviceTreePrependsFullPathWithoutIntermediateLoss() = runTest {
+        val leaf = TestDevice()
+        val tree = DeviceTree(
+            children = mapOf(
+                "plant" to DeviceTree(
+                    children = mapOf(
+                        "gpe" to DeviceTree(rootDevice = leaf),
+                    ),
+                ),
+            ),
+        )
+        val received = mutableListOf<DeviceMessage>()
+        backgroundScope.launch { tree.deviceMessageFlow().collect { received.add(it) } }
+        runCurrent()
+
+        val event = PropertyChangedMessage(Instant.fromEpochMilliseconds(1), "temp", Meta.EMPTY)
+        leaf.events.emit(event)
+        runCurrent()
+
+        assertEquals(listOf<DeviceMessage>(event.copy(sourceDevice = Name.of("plant", "gpe"))), received)
+    }
+
+    @Test
+    fun testRemovingAncestorCancelsDescendantCollectors() = runTest {
+        val grandchild = TestDevice()
+        val treeEvents = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 1)
+        val mutableChildren = mutableMapOf<String, DeviceTree>(
+            "group" to DeviceTree(
+                children = mapOf("leaf" to DeviceTree(rootDevice = grandchild)),
+            ),
+        )
+        val root = object : DeviceTree {
+            override val device: Device? = null
+            override val children: Map<String, DeviceTree> get() = mutableChildren
+            override val treeMessageFlow: Flow<DeviceTreeMessage> = treeEvents
+        }
+        val received = mutableListOf<DeviceMessage>()
+        backgroundScope.launch { root.deviceMessageFlow().collect { received.add(it) } }
+        runCurrent()
+
+        val first = PropertyChangedMessage(Instant.fromEpochMilliseconds(1), "p", Meta.EMPTY)
+        grandchild.events.emit(first)
+        runCurrent()
+        assertEquals(listOf<DeviceMessage>(first.copy(sourceDevice = Name.of("group", "leaf"))), received)
+
+        mutableChildren.remove("group")
+        treeEvents.emit(DeviceTreeChildDeviceChangedMessage(Instant.fromEpochMilliseconds(2), "group", Name.EMPTY))
+        runCurrent()
+
+        grandchild.events.emit(PropertyChangedMessage(Instant.fromEpochMilliseconds(3), "p", Meta.EMPTY))
+        runCurrent()
+        assertEquals(1, received.size, "Descendant collector must be cancelled when ancestor is removed")
+    }
 }
