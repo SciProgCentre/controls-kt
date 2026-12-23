@@ -32,16 +32,22 @@ public fun <T> Flow<T>.timeWindowed(duration: Duration): Flow<List<T>> {
     require(duration.isPositive()) { "Window duration must be positive" }
     return channelFlow {
         val mutex = Mutex()
+        val sendMutex = Mutex()
         val collector = ArrayList<T>()
         var timerJob: Job? = null
+        var generation = 0L
 
-        suspend fun flush() {
-            val batch = mutex.withLock {
-                if (collector.isEmpty()) return
-                timerJob = null
-                collector.toList().also { collector.clear() }
+        suspend fun flush(expectedGeneration: Long? = null) {
+            sendMutex.withLock {
+                val batch = mutex.withLock {
+                    if (expectedGeneration != null && expectedGeneration != generation) return@withLock null
+                    if (collector.isEmpty()) return@withLock null
+                    timerJob = null
+                    generation++
+                    collector.toList().also { collector.clear() }
+                } ?: return
+                send(batch)
             }
-            send(batch)
         }
 
         collect { item ->
@@ -49,14 +55,20 @@ public fun <T> Flow<T>.timeWindowed(duration: Duration): Flow<List<T>> {
                 val first = collector.isEmpty()
                 collector.add(item)
                 if (first) {
+                    val currentGeneration = generation
                     timerJob = launch {
                         delay(duration)
-                        flush()
+                        flush(expectedGeneration = currentGeneration)
                     }
                 }
             }
         }
-        val trailingTimer = mutex.withLock { timerJob.also { timerJob = null } }
+        val trailingTimer = mutex.withLock {
+            timerJob.also {
+                timerJob = null
+                generation++
+            }
+        }
         trailingTimer?.cancelAndJoin()
         flush()
     }

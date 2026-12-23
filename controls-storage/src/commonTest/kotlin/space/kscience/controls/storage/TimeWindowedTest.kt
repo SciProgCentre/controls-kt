@@ -75,4 +75,27 @@ class TimeWindowedTest {
         job.cancelAndJoin()
         assertTrue(cancelled.isEmpty())
     }
+
+    @Test
+    fun testSlowCollectorPreservesOrderAndNeverDropsTrailingBatch() = runTest {
+        val received = mutableListOf<List<Int>>()
+        val upstream = flow {
+            emit(1)
+            delay(50.milliseconds)
+            emit(2)
+            delay(100.milliseconds) // first window fires while downstream is slow
+            emit(3)
+            delay(100.milliseconds) // second window fires while downstream is slow
+            emit(4)
+            // complete immediately while prior window send is still suspended under backpressure
+        }
+
+        upstream.timeWindowed(100.milliseconds).collect { batch ->
+            delay(250.milliseconds)
+            received.add(batch)
+        }
+
+        assertEquals(listOf(1, 2, 3, 4), received.flatten())
+        assertTrue(received.size >= 2, "Expected multiple ordered batches under slow collector, got $received")
+    }
 }
