@@ -205,6 +205,10 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
         .map { it.second }
         .shareIn(context, SharingStarted.Eagerly)
 
+    subscription.filterIsInstance<DeviceTreeMessage>().onEach {
+        treeMessages.emit(it)
+    }.launchIn(context)
+
     subscription.filterIsInstance<DescriptionMessage>().onEach { descriptionMessage ->
         val name = descriptionMessage.sourceDevice
         val isNew = name !in devices
@@ -256,7 +260,7 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
                     name.toString() to DeviceTree(tree)
                 }
 
-        override val treeMessageFlow: Flow<DeviceTreeMessage> = merge(subscription.filterIsInstance<DeviceTreeMessage>(), treeMessages)
+        override val treeMessageFlow: Flow<DeviceTreeMessage> = treeMessages
     }
 }
 
