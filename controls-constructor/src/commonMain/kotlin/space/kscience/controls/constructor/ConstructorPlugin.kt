@@ -234,10 +234,11 @@ private suspend fun <T : Any> DeviceTree.awaitNode(
 private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? {
     var current = this
     for (token in name.tokens) {
+        val node = current
         val childName = token.toStringUnescaped()
-        current = current.awaitNode(
+        current = node.awaitNode(
             matches = { it is DeviceTreeChildDeviceChangedMessage && it.childDeviceName == childName },
-            read = { current.children[childName] },
+            read = { node.children[childName] },
         ) ?: return null
     }
     val target = current.awaitNode(
