@@ -39,6 +39,7 @@ import java.nio.file.StandardWatchEventKinds.*
 import java.nio.file.WatchEvent
 import java.nio.file.WatchService
 import java.nio.file.attribute.BasicFileAttributes
+import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -208,6 +209,7 @@ public class TableStorageIndex(
 
     private val treeMutex: Mutex = Mutex()
 
+    @Volatile
     override var lifecycleState: LifecycleState = LifecycleState.STOPPED
         private set
 

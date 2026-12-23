@@ -31,6 +31,7 @@ import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 import kotlin.reflect.typeOf
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -213,6 +214,7 @@ public class ReplayTagTable(
         playJob?.cancel()
     }
 
+    @Volatile
     override var lifecycleState: LifecycleState = LifecycleState.STOPPED
         private set
 

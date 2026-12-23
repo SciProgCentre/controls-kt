@@ -35,6 +35,7 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.Path
 import kotlin.math.abs
 import kotlin.reflect.typeOf
+import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -227,6 +228,7 @@ public class PlcTagTable(
         return TagState(valueState.value)
     }
 
+    @Volatile
     override var lifecycleState: LifecycleState = LifecycleState.STOPPED
         private set
 
