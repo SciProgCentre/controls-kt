@@ -205,40 +205,42 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
         .map { it.second }
         .shareIn(context, SharingStarted.Eagerly)
 
-    subscription.filterIsInstance<DeviceTreeMessage>().onEach {
-        treeMessages.emit(it)
-    }.launchIn(context)
-
-    subscription.filterIsInstance<DescriptionMessage>().onEach { descriptionMessage ->
-        val name = descriptionMessage.sourceDevice
-        val isNew = name !in devices
-        devices.getOrPut(name) {
-            DeviceClient(
-                context = context,
-                deviceName = descriptionMessage.sourceDevice,
-                propertyDescriptors = descriptionMessage.properties,
-                actionDescriptors = descriptionMessage.actions,
-                incomingFlow = subscription
-            ) {
-                send(
-                    format = DeviceManager.magixFormat,
-                    payload = it,
-                    source = thisEndpoint,
-                    target = deviceEndpoint,
-                    id = stringUID()
-                )
-            }
-        }.run {
-            propertyDescriptors = descriptionMessage.properties
-        }
-        if (isNew) {
-            treeMessages.emit(
-                if (name.isEmpty()) {
-                    DeviceTreeRootDeviceChangedMessage(descriptionMessage.time, Name.EMPTY)
-                } else {
-                    DeviceTreeChildDeviceChangedMessage(descriptionMessage.time, name.toString(), Name.EMPTY)
+    subscription.onEach { message ->
+        when (message) {
+            is DeviceTreeMessage -> treeMessages.emit(message)
+            is DescriptionMessage -> {
+                val name = message.sourceDevice
+                val isNew = name !in devices
+                devices.getOrPut(name) {
+                    DeviceClient(
+                        context = context,
+                        deviceName = message.sourceDevice,
+                        propertyDescriptors = message.properties,
+                        actionDescriptors = message.actions,
+                        incomingFlow = subscription
+                    ) {
+                        send(
+                            format = DeviceManager.magixFormat,
+                            payload = it,
+                            source = thisEndpoint,
+                            target = deviceEndpoint,
+                            id = stringUID()
+                        )
+                    }
+                }.run {
+                    propertyDescriptors = message.properties
                 }
-            )
+                if (isNew) {
+                    treeMessages.emit(
+                        if (name.isEmpty()) {
+                            DeviceTreeRootDeviceChangedMessage(message.time, Name.EMPTY)
+                        } else {
+                            DeviceTreeChildDeviceChangedMessage(message.time, name.toString(), Name.EMPTY)
+                        }
+                    )
+                }
+            }
+            else -> Unit
         }
     }.launchIn(context)
 
