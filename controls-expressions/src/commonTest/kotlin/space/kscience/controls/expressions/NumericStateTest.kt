@@ -243,4 +243,21 @@ class NumericStateTest {
         runCurrent()
         assertEquals(ValueWithTime(3.0, t0 + 15.seconds), acc.valueWithTime)
     }
+
+    @Test
+    fun testAccumulateIgnoresAndEvictsDistantPastSamples() = runTest(timeout = 5.seconds) {
+        val t0 = Instant.fromEpochSeconds(1_000)
+        val source = CustomTimedState(ValueWithTime(5.0, Instant.DISTANT_PAST))
+        val acc = source.accumulate(10.seconds, backgroundScope)
+        runCurrent()
+        assertEquals(ValueWithTime(0.0, Instant.DISTANT_PAST), acc.valueWithTime)
+
+        source.emit(7.0, Instant.DISTANT_PAST)
+        runCurrent()
+        assertEquals(ValueWithTime(0.0, Instant.DISTANT_PAST), acc.valueWithTime)
+
+        source.emit(3.0, t0)
+        runCurrent()
+        assertEquals(ValueWithTime(3.0, t0), acc.valueWithTime)
+    }
 }

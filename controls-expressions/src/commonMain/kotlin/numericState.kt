@@ -87,12 +87,12 @@ public fun ValueState<Double?>.accumulate(
 
     private val job = this@accumulate.subscribeWithTime().onEach { (value, time) ->
         mutex.withLock {
-            //out of order samples are ignored
-            if (time < state.value.time) return@withLock
+            //out of order or untimed samples are ignored
+            if (time == Instant.DISTANT_PAST || time < state.value.time) return@withLock
             if (value != null) {
                 history.add(ValueWithTime(value, time))
             }
-            history.removeAll { it.time < (time - window) }
+            history.removeAll { it.time == Instant.DISTANT_PAST || it.time < (time - window) }
 
             state.emit(ValueWithTime(history.sumOf { it.value }, time))
         }

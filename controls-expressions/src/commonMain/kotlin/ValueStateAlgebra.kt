@@ -3,7 +3,6 @@ package space.kscience.controls.expressions
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
 import space.kscience.controls.constructor.ValueState
 import space.kscience.controls.constructor.ValueStateWithDependencies
 import space.kscience.controls.time.ValueWithTime
@@ -15,6 +14,8 @@ import space.kscience.kmath.expressions.*
 import space.kscience.kmath.operations.ExtendedField
 import space.kscience.kmath.operations.Float64Field
 import space.kscience.kmath.structures.MutableBufferFactory
+import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Instant
 
 /**
@@ -31,62 +32,71 @@ public class ValueStateAlgebra : ExpressionAlgebra<Double?, ValueState<Double?>>
         val args: Map<Symbol, ValueState<Double?>>
     ) : ValueStateWithDependencies<Double?> {
 
-        override val dependencies: Collection<ValueState<*>> get() = args.values
+        private val uniqueStates: List<ValueState<Double?>>
+        private val symbolToStateIndex: List<Pair<Symbol, Int>>
+
+        init {
+            val states = ArrayList<ValueState<Double?>>(args.size)
+            val mapping = ArrayList<Pair<Symbol, Int>>(args.size)
+            for ((symbol, state) in args) {
+                var idx = states.indexOfFirst { it === state }
+                if (idx < 0) {
+                    idx = states.size
+                    states.add(state)
+                }
+                mapping.add(symbol to idx)
+            }
+            uniqueStates = states
+            symbolToStateIndex = mapping
+        }
+
+        override val dependencies: Collection<ValueState<*>> get() = uniqueStates
 
         override val value: Double?
             get() {
-                val dependencyValues = args.mapValues { it.value.value ?: return null }
-                return mst.interpret(Float64Field, dependencyValues)
+                val stateValues = DoubleArray(uniqueStates.size) {
+                    uniqueStates[it].value ?: return null
+                }
+                val values = HashMap<Symbol, Double>(symbolToStateIndex.size * 2)
+                for ((symbol, index) in symbolToStateIndex) {
+                    values[symbol] = stateValues[index]
+                }
+                return mst.interpret(Float64Field, values)
             }
 
-
-        private fun evaluate(samples: Map<Symbol, ValueWithTime<Double?>>): ValueWithTime<Double?> {
-            val time = samples.values.maxOfOrNull { it.time } ?: Instant.DISTANT_PAST
-            val values = samples.mapValues { it.value.value ?: return ValueWithTime(null, time) }
+        private fun evaluate(samples: Array<ValueWithTime<Double?>>): ValueWithTime<Double?> {
+            var time = Instant.DISTANT_PAST
+            for (sample in samples) {
+                if (sample.time > time) time = sample.time
+            }
+            val values = HashMap<Symbol, Double>(symbolToStateIndex.size * 2)
+            for ((symbol, index) in symbolToStateIndex) {
+                values[symbol] = samples[index].value ?: return ValueWithTime(null, time)
+            }
             return ValueWithTime(mst.interpret(Float64Field, values), time)
         }
 
         override val valueWithTime: ValueWithTime<Double?>
-            get() = evaluate(args.mapValues { it.value.valueWithTime })
+            get() = evaluate(Array(uniqueStates.size) { uniqueStates[it].valueWithTime })
 
-        override fun subscribeWithTime(): Flow<ValueWithTime<Double?>> = if (args.isEmpty()) {
+        override fun subscribeWithTime(): Flow<ValueWithTime<Double?>> = if (uniqueStates.isEmpty()) {
             flowOf(valueWithTime)
         } else {
-            combine(args.map { (symbol, state) ->
-                state.subscribeWithTime().map { symbol to it }
-            }) { samples -> evaluate(samples.toMap()) }
+            combine(uniqueStates.map { it.subscribeWithTime() }) { samples -> evaluate(samples) }
         }
 
         override fun toString(): String = "MstValueState(mst=\"${mst.toLatexString()}\", dependencies=${args})"
     }
 
     /**
-     * Wrap arbitrary value state into MstValueState
+     * Wrap arbitrary value state into MstValueState with a unique symbol.
      */
+    @OptIn(ExperimentalAtomicApi::class)
     private fun wrapValueState(arg: ValueState<Double?>): MstValueState = if (arg is MstValueState) {
         arg
     } else {
-        val argSymbol = Symbol("_0")
+        val argSymbol = Symbol("s${symbolCounter.fetchAndAdd(1L)}")
         MstValueState(argSymbol, mapOf(argSymbol to arg))
-    }
-
-    private fun mergeRight(
-        leftArgs: Map<Symbol, ValueState<Double?>>,
-        right: MstValueState,
-    ): Pair<MST, Map<Symbol, ValueState<Double?>>> {
-        val merged = leftArgs.toMutableMap()
-        var index = merged.size
-        val remapping = right.args.mapValues { (symbol, source) ->
-            merged.entries.firstOrNull { it.value === source }?.key ?: run {
-                var target = symbol
-                while (target in merged) target = Symbol("_${index++}")
-                merged[target] = source
-                target
-            }
-        }
-        val mst = if (remapping.all { (k, v) -> k == v }) right.mst
-        else right.mst.interpret(MstNumericAlgebra, remapping)
-        return mst to merged
     }
 
     private fun unaryMstTransform(
@@ -103,8 +113,11 @@ public class ValueStateAlgebra : ExpressionAlgebra<Double?, ValueState<Double?>>
         transform: MstExtendedField.(left: MST, right: MST) -> MST
     ): MstValueState {
         val leftMstArg = wrapValueState(leftArg)
-        val (rightMst, args) = mergeRight(leftMstArg.args, wrapValueState(rightArg))
-        return MstValueState(MstExtendedField.transform(leftMstArg.mst, rightMst), args)
+        val rightMstArg = wrapValueState(rightArg)
+        return MstValueState(
+            MstExtendedField.transform(leftMstArg.mst, rightMstArg.mst),
+            leftMstArg.args + rightMstArg.args,
+        )
     }
 
     override fun const(value: Double?): ValueState<Double?> =
@@ -161,6 +174,9 @@ public class ValueStateAlgebra : ExpressionAlgebra<Double?, ValueState<Double?>>
     override val zero: ValueState<Double?> = const(0.0)
 
     public companion object {
+
+        @OptIn(ExperimentalAtomicApi::class)
+        private val symbolCounter: AtomicLong = AtomicLong(0L)
 
         private fun MST.toLatexString() =
             LatexSyntaxRenderer.renderWithStringBuilder(FeaturedMathRendererWithPostProcess.Default.render(this))
