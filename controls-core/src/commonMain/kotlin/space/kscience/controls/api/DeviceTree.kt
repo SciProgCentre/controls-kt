@@ -122,7 +122,7 @@ private fun CoroutineScope.collectTree(
     channel: SendChannel<DeviceMessage>,
     tree: DeviceTree,
     prefix: Name,
-): Job = launch {
+): Job = launch(start = CoroutineStart.UNDISPATCHED) {
     val stateMutex = Mutex()
     var deviceJob: Job? = null
     val childrenJobs = mutableMapOf<String, Job>()
