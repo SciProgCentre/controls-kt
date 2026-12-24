@@ -2,9 +2,16 @@
 
 package space.kscience.controls.constructor
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import space.kscience.controls.api.Device
+import space.kscience.controls.api.DeviceTree
+import space.kscience.controls.api.DeviceTreeChildDeviceChangedMessage
+import space.kscience.controls.api.DeviceTreeMessage
 import space.kscience.controls.manager.DeviceManager
+import kotlin.time.Instant
 import space.kscience.dataforge.context.Context
 import space.kscience.dataforge.context.request
 import space.kscience.dataforge.meta.MetaConverter
@@ -145,6 +152,57 @@ internal class LateBindingTest {
         second.start()
         runCurrent()
         assertEquals(5.0, resolved.value.double)
+        context.close()
+    }
+
+    @Test
+    fun testLateBindIgnoresDetachedSubtreeDeviceBeforeParentNotification() = runTest {
+        val context = Context("late-bind-detached-subtree") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val groupAContext = Context("late-bind-detached-a") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val groupBContext = Context("late-bind-detached-b") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val groupA = groupAContext.request(DeviceManager)
+        val groupB = groupBContext.request(DeviceManager)
+        val rootEvents = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 4)
+        val mutableChildren = mutableMapOf<String, DeviceTree>("group" to groupA)
+        val root = object : DeviceTree {
+            override val device: Device? = null
+            override val children: Map<String, DeviceTree> get() = mutableChildren
+            override val treeMessageFlow: Flow<DeviceTreeMessage> = rootEvents
+        }
+
+        val resolved = root.resolvePropertyState(context, Name.of("group", "leaf"), "value")
+        runCurrent()
+
+        val detachedLeaf = ValueDevice(groupAContext, 1.0)
+        groupA.registerDevice("leaf", detachedLeaf)
+        runCurrent()
+
+        // Detach groupA before parent treeMessageFlow notification is delivered.
+        mutableChildren["group"] = groupB
+        detachedLeaf.start()
+        runCurrent()
+        assertEquals(null, resolved.value.double)
+
+        rootEvents.emit(DeviceTreeChildDeviceChangedMessage(Instant.fromEpochMilliseconds(1), "group", Name.EMPTY))
+        runCurrent()
+
+        val liveLeaf = ValueDevice(groupBContext, 11.0)
+        liveLeaf.start()
+        groupB.registerDevice("leaf", liveLeaf)
+        runCurrent()
+
+        assertEquals(11.0, resolved.value.double)
+        groupBContext.close()
+        groupAContext.close()
         context.close()
     }
 }

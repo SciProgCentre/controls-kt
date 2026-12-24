@@ -222,6 +222,8 @@ public fun DeviceTree.resolvePropertyState(
 
 private fun CoroutineScope.watchStartedDevice(
     channel: SendChannel<Device>,
+    root: DeviceTree,
+    fullName: Name,
     tree: DeviceTree,
     name: Name,
 ): Job = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -238,12 +240,18 @@ private fun CoroutineScope.watchStartedDevice(
                 childJob = null
             } else if (target.lifecycleState == LifecycleState.STARTED) {
                 childJob = null
-                channel.trySend(target)
+                if (root.resolveDeviceOrNull(fullName) === target) {
+                    channel.trySend(target)
+                }
             } else {
                 childJob = launch {
                     target.awaitLifecycleState(LifecycleState.STARTED)
                     mutex.withLock {
-                        if (isActive && currentTarget === target && tree.device === target) {
+                        if (isActive &&
+                            currentTarget === target &&
+                            tree.device === target &&
+                            root.resolveDeviceOrNull(fullName) === target
+                        ) {
                             channel.trySend(target)
                         }
                     }
@@ -267,7 +275,7 @@ private fun CoroutineScope.watchStartedDevice(
             if (child === currentChild) return
             currentChild = child
             childJob?.cancel()
-            childJob = child?.let { watchStartedDevice(channel, it, tail) }
+            childJob = child?.let { watchStartedDevice(channel, root, fullName, it, tail) }
         }
         launch(start = CoroutineStart.UNDISPATCHED) {
             tree.treeMessageFlow.collect { message ->
@@ -284,8 +292,8 @@ private fun CoroutineScope.watchStartedDevice(
 }
 
 private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? = channelFlow {
-    watchStartedDevice(channel, this@awaitStartedDevice, name)
-}.firstOrNull()
+    watchStartedDevice(channel, this@awaitStartedDevice, name, this@awaitStartedDevice, name)
+}.firstOrNull { candidate -> resolveDeviceOrNull(name) === candidate }
 
 /**
  * Resolves a property state for [DeviceConstructor] subtree by its name and property name.
