@@ -3,6 +3,7 @@ package space.kscience.controls.constructor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.isActive
@@ -293,7 +294,7 @@ private fun CoroutineScope.watchStartedDevice(
 
 private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? = channelFlow {
     watchStartedDevice(channel, this@awaitStartedDevice, name, this@awaitStartedDevice, name)
-}.firstOrNull { candidate -> resolveDeviceOrNull(name) === candidate }
+}.buffer(Channel.CONFLATED).firstOrNull { candidate -> resolveDeviceOrNull(name) === candidate }
 
 /**
  * Resolves a property state for [DeviceConstructor] subtree by its name and property name.

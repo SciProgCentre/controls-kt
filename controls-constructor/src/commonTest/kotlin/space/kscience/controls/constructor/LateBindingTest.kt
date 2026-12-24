@@ -205,4 +205,25 @@ internal class LateBindingTest {
         groupAContext.close()
         context.close()
     }
+
+    @Test
+    fun testLateBindResolvesFinalDeviceAfterManyRapidReplacements() = runTest {
+        val context = Context("late-bind-rapid-replace") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val manager = context.request(DeviceManager)
+        val resolved = manager.resolvePropertyState(context, Name.of("child"), "value")
+        runCurrent()
+
+        repeat(80) { index ->
+            val device = ValueDevice(context, index.toDouble())
+            device.start()
+            manager.registerDevice("child", device)
+        }
+        runCurrent()
+
+        assertEquals(79.0, resolved.value.double)
+        context.close()
+    }
 }
