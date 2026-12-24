@@ -193,12 +193,17 @@ public suspend fun MagixEndpoint.remoteDevice(
 /**
  * Create a dynamic [DeviceTree] from incoming messages
  */
+private class RemoteDeviceTreeState(
+    val devices: Map<Name, DeviceClient> = emptyMap(),
+    val children: Map<String, DeviceTree> = emptyMap(),
+)
+
 public suspend fun MagixEndpoint.remoteDeviceTree(
     context: Context,
     thisEndpoint: String,
     deviceEndpoint: String,
 ): DeviceTree {
-    val devices = mutableMapOf<Name, DeviceClient>()
+    val stateFlow = MutableStateFlow(RemoteDeviceTreeState())
     val treeMessages = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 64)
 
     val subscription = subscribe(DeviceManager.magixFormat, originFilter = listOf(deviceEndpoint))
@@ -210,9 +215,12 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
             is DeviceTreeMessage -> treeMessages.emit(message)
             is DescriptionMessage -> {
                 val name = message.sourceDevice
-                val isNew = name !in devices
-                devices.getOrPut(name) {
-                    DeviceClient(
+                val current = stateFlow.value
+                val existing = current.devices[name]
+                if (existing != null) {
+                    existing.propertyDescriptors = message.properties
+                } else {
+                    val client = DeviceClient(
                         context = context,
                         deviceName = message.sourceDevice,
                         propertyDescriptors = message.properties,
@@ -227,10 +235,13 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
                             id = stringUID()
                         )
                     }
-                }.run {
-                    propertyDescriptors = message.properties
-                }
-                if (isNew) {
+                    val updatedDevices = current.devices + (name to client)
+                    val updatedChildren = if (name.isEmpty()) {
+                        current.children
+                    } else {
+                        current.children + (name.toString() to DeviceTree(client))
+                    }
+                    stateFlow.value = RemoteDeviceTreeState(updatedDevices, updatedChildren)
                     treeMessages.emit(
                         if (name.isEmpty()) {
                             DeviceTreeRootDeviceChangedMessage(message.time, Name.EMPTY)
@@ -254,14 +265,8 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
     )
 
     return object : DeviceTree {
-        override val device: Device? get() = devices[Name.EMPTY]
-        override val children: Map<String, DeviceTree>
-            get() = devices.entries //capture current map state in a closure
-                .filter { !it.key.isEmpty() }
-                .associate { (name, tree) ->
-                    name.toString() to DeviceTree(tree)
-                }
-
+        override val device: Device? get() = stateFlow.value.devices[Name.EMPTY]
+        override val children: Map<String, DeviceTree> get() = stateFlow.value.children
         override val treeMessageFlow: Flow<DeviceTreeMessage> = treeMessages
     }
 }

@@ -92,7 +92,7 @@ internal class DeviceTreeCompositionTest {
             children = mapOf(
                 "plant" to DeviceTree(
                     children = mapOf(
-                        "gpe" to DeviceTree(rootDevice = leaf),
+                        "unit" to DeviceTree(rootDevice = leaf),
                     ),
                 ),
             ),
@@ -105,7 +105,7 @@ internal class DeviceTreeCompositionTest {
         leaf.events.emit(event)
         runCurrent()
 
-        assertEquals(listOf<DeviceMessage>(event.copy(sourceDevice = Name.of("plant", "gpe"))), received)
+        assertEquals(listOf<DeviceMessage>(event.copy(sourceDevice = Name.of("plant", "unit"))), received)
     }
 
     @Test
@@ -138,5 +138,33 @@ internal class DeviceTreeCompositionTest {
         grandchild.events.emit(PropertyChangedMessage(Instant.fromEpochMilliseconds(3), "p", Meta.EMPTY))
         runCurrent()
         assertEquals(1, received.size, "Descendant collector must be cancelled when ancestor is removed")
+    }
+
+    @Test
+    fun testDuplicateRootChangeEventDoesNotResubscribeSameDevice() = runTest {
+        var subscriptions = 0
+        val rootDevice = TestDevice()
+        val countingDevice = object : Device by rootDevice {
+            override val messageFlow: Flow<DeviceMessage> = rootDevice.events.onStart { subscriptions++ }
+        }
+        val treeEvents = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 1)
+        val tree = object : DeviceTree {
+            override val device: Device = countingDevice
+            override val children: Map<String, DeviceTree> = emptyMap()
+            override val treeMessageFlow: Flow<DeviceTreeMessage> = treeEvents
+        }
+        val received = mutableListOf<DeviceMessage>()
+        backgroundScope.launch { tree.deviceMessageFlow().collect { received.add(it) } }
+        runCurrent()
+        assertEquals(1, subscriptions)
+
+        treeEvents.emit(DeviceTreeRootDeviceChangedMessage(Instant.fromEpochMilliseconds(1), Name.EMPTY))
+        runCurrent()
+        assertEquals(1, subscriptions)
+
+        val event = PropertyChangedMessage(Instant.fromEpochMilliseconds(2), "value", Meta.EMPTY)
+        rootDevice.events.emit(event)
+        runCurrent()
+        assertEquals(listOf<DeviceMessage>(event), received)
     }
 }
