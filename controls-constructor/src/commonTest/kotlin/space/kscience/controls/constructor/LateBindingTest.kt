@@ -272,4 +272,31 @@ internal class LateBindingTest {
         groupAContext.close()
         context.close()
     }
+
+    @Test
+    fun testLateBindResolvesRestartAfterDiscardedStartedSignal() = runTest {
+        val context = Context("late-bind-restart") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val manager = context.request(DeviceManager)
+        val resolved = manager.resolvePropertyState(context, Name.of("child"), "value")
+        runCurrent()
+
+        val child = ValueDevice(context, 13.0)
+        manager.registerDevice("child", child)
+        runCurrent()
+
+        // Start and immediately stop before the late-binding consumer drains the signal.
+        child.start()
+        child.stop()
+        runCurrent()
+        assertEquals(null, resolved.value.double)
+
+        // Restart the same attached device without replacing it in the tree.
+        child.start()
+        runCurrent()
+        assertEquals(13.0, resolved.value.double)
+        context.close()
+    }
 }

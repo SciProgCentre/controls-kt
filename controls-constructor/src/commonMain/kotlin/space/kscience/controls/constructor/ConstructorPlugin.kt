@@ -236,13 +236,16 @@ private fun CoroutineScope.watchStartedDevice(
             childJob?.cancel()
             if (target == null) {
                 childJob = null
-            } else if (target.lifecycleState == LifecycleState.STARTED) {
-                childJob = null
-                signals.trySend(Unit)
             } else {
                 childJob = launch {
-                    target.awaitLifecycleState(LifecycleState.STARTED)
-                    signals.trySend(Unit)
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        target.messageFlow
+                            .filterIsInstance<DeviceLifeCycleMessage>()
+                            .collect { if (it.state == LifecycleState.STARTED) signals.trySend(Unit) }
+                    }
+                    if (target.lifecycleState == LifecycleState.STARTED) {
+                        signals.trySend(Unit)
+                    }
                 }
             }
         }
