@@ -6,7 +6,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -222,9 +221,7 @@ public fun DeviceTree.resolvePropertyState(
 }
 
 private fun CoroutineScope.watchStartedDevice(
-    channel: SendChannel<Device>,
-    root: DeviceTree,
-    fullName: Name,
+    signals: SendChannel<Unit>,
     tree: DeviceTree,
     name: Name,
 ): Job = launch(start = CoroutineStart.UNDISPATCHED) {
@@ -241,21 +238,11 @@ private fun CoroutineScope.watchStartedDevice(
                 childJob = null
             } else if (target.lifecycleState == LifecycleState.STARTED) {
                 childJob = null
-                if (root.resolveDeviceOrNull(fullName) === target) {
-                    channel.trySend(target)
-                }
+                signals.trySend(Unit)
             } else {
                 childJob = launch {
                     target.awaitLifecycleState(LifecycleState.STARTED)
-                    mutex.withLock {
-                        if (isActive &&
-                            currentTarget === target &&
-                            tree.device === target &&
-                            root.resolveDeviceOrNull(fullName) === target
-                        ) {
-                            channel.trySend(target)
-                        }
-                    }
+                    signals.trySend(Unit)
                 }
             }
         }
@@ -276,7 +263,7 @@ private fun CoroutineScope.watchStartedDevice(
             if (child === currentChild) return
             currentChild = child
             childJob?.cancel()
-            childJob = child?.let { watchStartedDevice(channel, root, fullName, it, tail) }
+            childJob = child?.let { watchStartedDevice(signals, it, tail) }
         }
         launch(start = CoroutineStart.UNDISPATCHED) {
             tree.treeMessageFlow.collect { message ->
@@ -293,8 +280,10 @@ private fun CoroutineScope.watchStartedDevice(
 }
 
 private suspend fun DeviceTree.awaitStartedDevice(name: Name): Device? = channelFlow {
-    watchStartedDevice(channel, this@awaitStartedDevice, name, this@awaitStartedDevice, name)
-}.buffer(Channel.CONFLATED).firstOrNull { candidate -> resolveDeviceOrNull(name) === candidate }
+    watchStartedDevice(channel, this@awaitStartedDevice, name)
+}.buffer(Channel.CONFLATED).mapNotNull {
+    resolveDeviceOrNull(name)?.takeIf { it.lifecycleState == LifecycleState.STARTED }
+}.firstOrNull()
 
 /**
  * Resolves a property state for [DeviceConstructor] subtree by its name and property name.

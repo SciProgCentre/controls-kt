@@ -226,4 +226,50 @@ internal class LateBindingTest {
         assertEquals(79.0, resolved.value.double)
         context.close()
     }
+
+    @Test
+    fun testLateBindStaleSubtreeSignalDoesNotOverwriteLiveDevice() = runTest {
+        val context = Context("late-bind-stale-signal") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val groupAContext = Context("late-bind-stale-a") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val groupBContext = Context("late-bind-stale-b") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val groupA = groupAContext.request(DeviceManager)
+        val groupB = groupBContext.request(DeviceManager)
+        val rootEvents = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 4)
+        val mutableChildren = mutableMapOf<String, DeviceTree>("group" to groupA)
+        val root = object : DeviceTree {
+            override val device: Device? = null
+            override val children: Map<String, DeviceTree> get() = mutableChildren
+            override val treeMessageFlow: Flow<DeviceTreeMessage> = rootEvents
+        }
+
+        val resolved = root.resolvePropertyState(context, Name.of("group", "leaf"), "value")
+        runCurrent()
+
+        val staleLeaf = ValueDevice(groupAContext, 1.0)
+        groupA.registerDevice("leaf", staleLeaf)
+        runCurrent()
+
+        // Replace groupA with groupB (with started liveLeaf), then also start staleLeaf before draining events.
+        val liveLeaf = ValueDevice(groupBContext, 17.0)
+        liveLeaf.start()
+        groupB.registerDevice("leaf", liveLeaf)
+        mutableChildren["group"] = groupB
+        rootEvents.emit(DeviceTreeChildDeviceChangedMessage(Instant.fromEpochMilliseconds(1), "group", Name.EMPTY))
+        staleLeaf.start()
+        runCurrent()
+
+        assertEquals(17.0, resolved.value.double)
+        groupBContext.close()
+        groupAContext.close()
+        context.close()
+    }
 }
