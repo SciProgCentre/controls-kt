@@ -200,4 +200,36 @@ internal class DeviceClientMessageTest {
         assertEquals(listOf<DeviceTreeMessage>(remoteEvent), treeEvents)
         context.close()
     }
+
+    @Test
+    fun testRemoteTreeReceivesImmediateDescriptionOnRequest() = runTest {
+        val context = Context("remote-tree-immediate") {
+            coroutineContext(backgroundScope.coroutineContext)
+        }
+        val incoming = MutableSharedFlow<MagixMessage>(extraBufferCapacity = 4)
+        val endpoint = object : MagixEndpoint {
+            override fun subscribe(filter: MagixMessageFilter): Flow<MagixMessage> = incoming
+            override suspend fun broadcast(message: MagixMessage) {
+                val reply = DescriptionMessage(
+                    Instant.fromEpochMilliseconds(0),
+                    Meta.EMPTY,
+                    emptyList(),
+                    emptyList(),
+                    Name.of("instant"),
+                )
+                incoming.emit(
+                    MagixMessage(
+                        format = DeviceManager.magixFormat.defaultFormat,
+                        payload = MagixEndpoint.magixJson.encodeToJsonElement(DeviceManager.magixFormat.serializer, reply),
+                        sourceEndpoint = "device",
+                    )
+                )
+            }
+            override fun close() {}
+        }
+        val hub = endpoint.remoteDeviceTree(context, "client", "device")
+        runCurrent()
+        assertEquals(setOf("instant"), hub.children.keys)
+        context.close()
+    }
 }

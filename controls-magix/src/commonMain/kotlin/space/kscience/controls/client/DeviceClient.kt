@@ -206,54 +206,57 @@ public suspend fun MagixEndpoint.remoteDeviceTree(
     val stateFlow = MutableStateFlow(RemoteDeviceTreeState())
     val treeMessages = MutableSharedFlow<DeviceTreeMessage>(extraBufferCapacity = 64)
 
-    val subscription = subscribe(DeviceManager.magixFormat, originFilter = listOf(deviceEndpoint))
+    val subscription = MutableSharedFlow<DeviceMessage>(extraBufferCapacity = 64)
+    val upstream = subscribe(DeviceManager.magixFormat, originFilter = listOf(deviceEndpoint))
         .map { it.second }
-        .shareIn(context, SharingStarted.Eagerly)
 
-    subscription.onEach { message ->
-        when (message) {
-            is DeviceTreeMessage -> treeMessages.emit(message)
-            is DescriptionMessage -> {
-                val name = message.sourceDevice
-                val current = stateFlow.value
-                val existing = current.devices[name]
-                if (existing != null) {
-                    existing.propertyDescriptors = message.properties
-                } else {
-                    val client = DeviceClient(
-                        context = context,
-                        deviceName = message.sourceDevice,
-                        propertyDescriptors = message.properties,
-                        actionDescriptors = message.actions,
-                        incomingFlow = subscription
-                    ) {
-                        send(
-                            format = DeviceManager.magixFormat,
-                            payload = it,
-                            source = thisEndpoint,
-                            target = deviceEndpoint,
-                            id = stringUID()
+    context.launch(start = CoroutineStart.UNDISPATCHED) {
+        upstream.collect { message ->
+            when (message) {
+                is DeviceTreeMessage -> treeMessages.emit(message)
+                is DescriptionMessage -> {
+                    val name = message.sourceDevice
+                    val current = stateFlow.value
+                    val existing = current.devices[name]
+                    if (existing != null) {
+                        existing.propertyDescriptors = message.properties
+                    } else {
+                        val client = DeviceClient(
+                            context = context,
+                            deviceName = message.sourceDevice,
+                            propertyDescriptors = message.properties,
+                            actionDescriptors = message.actions,
+                            incomingFlow = subscription
+                        ) {
+                            send(
+                                format = DeviceManager.magixFormat,
+                                payload = it,
+                                source = thisEndpoint,
+                                target = deviceEndpoint,
+                                id = stringUID()
+                            )
+                        }
+                        val updatedDevices = current.devices + (name to client)
+                        val updatedChildren = if (name.isEmpty()) {
+                            current.children
+                        } else {
+                            current.children + (name.toString() to DeviceTree(client))
+                        }
+                        stateFlow.value = RemoteDeviceTreeState(updatedDevices, updatedChildren)
+                        treeMessages.emit(
+                            if (name.isEmpty()) {
+                                DeviceTreeRootDeviceChangedMessage(message.time, Name.EMPTY)
+                            } else {
+                                DeviceTreeChildDeviceChangedMessage(message.time, name.toString(), Name.EMPTY)
+                            }
                         )
                     }
-                    val updatedDevices = current.devices + (name to client)
-                    val updatedChildren = if (name.isEmpty()) {
-                        current.children
-                    } else {
-                        current.children + (name.toString() to DeviceTree(client))
-                    }
-                    stateFlow.value = RemoteDeviceTreeState(updatedDevices, updatedChildren)
-                    treeMessages.emit(
-                        if (name.isEmpty()) {
-                            DeviceTreeRootDeviceChangedMessage(message.time, Name.EMPTY)
-                        } else {
-                            DeviceTreeChildDeviceChangedMessage(message.time, name.toString(), Name.EMPTY)
-                        }
-                    )
                 }
+                else -> Unit
             }
-            else -> Unit
+            subscription.emit(message)
         }
-    }.launchIn(context)
+    }
 
 
     send(
