@@ -2,6 +2,7 @@
 
 package space.kscience.controls.api
 
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -17,6 +18,8 @@ import space.kscience.dataforge.names.Name
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -69,5 +72,23 @@ internal class LifecycleWaitTest {
         device.events.emit(DeviceLifeCycleMessage(Instant.DISTANT_PAST, LifecycleState.STARTED, Name.EMPTY))
         runCurrent()
         assertTrue(reached)
+    }
+
+    @Test
+    fun testCancellationStopsWaitingAndUnsubscribes() = runTest {
+        val device = TestDevice(LifecycleState.STOPPED)
+        var reached = false
+        val waiter = launch {
+            device.awaitLifecycleState(LifecycleState.STARTED)
+            reached = true
+        }
+        runCurrent()
+        assertTrue(waiter.isActive)
+        assertEquals(1, device.events.subscriptionCount.value)
+
+        waiter.cancelAndJoin()
+        assertFalse(reached)
+        assertTrue(waiter.isCancelled)
+        assertEquals(0, device.events.subscriptionCount.value)
     }
 }
