@@ -119,4 +119,32 @@ internal class LateBindingTest {
         groupAContext.close()
         rootContext.close()
     }
+
+    @Test
+    fun testLateBindIgnoresReplacedStoppedDevice() = runTest {
+        val context = Context("late-bind-replaced-stopped") {
+            coroutineContext(backgroundScope.coroutineContext)
+            plugin(DeviceManager)
+        }
+        val manager = context.request(DeviceManager)
+        val resolved = manager.resolvePropertyState(context, Name.of("child"), "value")
+        runCurrent()
+
+        val first = ValueDevice(context, 1.0)
+        manager.registerDevice("child", first)
+        runCurrent()
+
+        val second = ValueDevice(context, 5.0)
+        manager.registerDevice("child", second)
+        runCurrent()
+
+        first.start()
+        runCurrent()
+        assertEquals(null, resolved.value.double)
+
+        second.start()
+        runCurrent()
+        assertEquals(5.0, resolved.value.double)
+        context.close()
+    }
 }

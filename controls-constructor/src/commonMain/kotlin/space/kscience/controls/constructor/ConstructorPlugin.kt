@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -233,10 +234,19 @@ private fun CoroutineScope.watchStartedDevice(
             if (target === currentTarget) return
             currentTarget = target
             childJob?.cancel()
-            childJob = target?.let {
-                launch(start = CoroutineStart.UNDISPATCHED) {
-                    it.awaitLifecycleState(LifecycleState.STARTED)
-                    if (tree.device === it) channel.send(it)
+            if (target == null) {
+                childJob = null
+            } else if (target.lifecycleState == LifecycleState.STARTED) {
+                childJob = null
+                channel.trySend(target)
+            } else {
+                childJob = launch {
+                    target.awaitLifecycleState(LifecycleState.STARTED)
+                    mutex.withLock {
+                        if (isActive && currentTarget === target && tree.device === target) {
+                            channel.trySend(target)
+                        }
+                    }
                 }
             }
         }
